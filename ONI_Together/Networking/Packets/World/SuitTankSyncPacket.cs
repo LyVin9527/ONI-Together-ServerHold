@@ -96,6 +96,11 @@ namespace ONI_Together.Networking.Packets.World
 			if (!MultiplayerSession.IsClient || Fields == 0 || !ONI_Together.Misc.Utils.IsInGame())
 				return;
 
+			// Ignore suit state updates while this client is mid-way through a LiveWorldSwap; host sends a fresh
+			// authoritative snapshot on swap ACK right after Phase 5 completes.
+			if (ONI_Together.SharedUniverse.LiveWorldSwapGuard.IsSwapping)
+				return;
+
 			SuitTankSyncManager.NoteHeard(NetId);
 			var mask = (SuitTankFields)Fields;
 			GameObject go = null;
@@ -282,6 +287,7 @@ namespace ONI_Together.Networking.Packets.World
 		private float _phantomTimer;
 		private float _inGameSince = -1f;
 		private float _lastAnyHeardAt = -1f;
+		private float _lastSwapCompletedAt = -1f;
 		private int _phantomsRemoved;
 		private static int _hostErrors;
 
@@ -311,6 +317,47 @@ namespace ONI_Together.Networking.Packets.World
 			inst._phantomTimer = 0f;
 			inst._inGameSince = -1f;
 			inst._lastAnyHeardAt = -1f;
+			inst._lastSwapCompletedAt = -1f;
+		}
+
+		internal static void OnWorldLiveSwapped(int worldId, bool isHost)
+		{
+			var inst = Instance;
+			if (inst == null)
+				return;
+			if (isHost)
+			{
+				inst._deadIds.Clear();
+				foreach (var kv in inst._tracked)
+				{
+					if (kv.Value.Go == null || kv.Value.Go.IsNullOrDestroyed())
+						inst._deadIds.Add(kv.Key);
+				}
+				for (int i = 0; i < inst._deadIds.Count; i++)
+					inst._tracked.Remove(inst._deadIds[i]);
+				inst._deadIds.Clear();
+				return;
+			}
+
+			float now = Time.unscaledTime;
+			inst._clientPendingRequests.Clear();
+			inst._lastSwapCompletedAt = now;
+			inst._lastAnyHeardAt = now;
+			inst._phantomTimer = 0f;
+			var suitSlot = Db.Get()?.AssignableSlots?.Suit;
+			var all = global::Components.Equipment?.Items;
+			if (suitSlot == null || all == null)
+				return;
+			for (int i = 0; i < all.Count; i++)
+			{
+				var eq = all[i];
+				if (eq == null || eq.IsNullOrDestroyed() || eq.destroyed)
+					continue;
+				var worn = eq.GetAssignable(suitSlot) as Equippable;
+				var nid = worn != null && !worn.IsNullOrDestroyed() ? worn.gameObject.GetExistingNetIdentity() : null;
+				if (nid != null && nid.NetId != 0)
+					inst._lastHeard[nid.NetId] = now;
+			}
 		}
 
 		internal static void NoteHeard(int netId)
@@ -371,11 +418,17 @@ namespace ONI_Together.Networking.Packets.World
 			if (_phantomTimer < PHANTOM_CHECK_SECONDS)
 				return;
 			_phantomTimer = 0f;
-			if (_inGameSince < 0f || now - _inGameSince < PHANTOM_SECONDS)
+			if (!SuitPhantomGuard.ShouldRunCheck(
+				ONI_Together.SharedUniverse.LiveWorldSwapGuard.IsSwapping,
+				now,
+				_inGameSince,
+				_lastAnyHeardAt,
+				_lastSwapCompletedAt,
+				PHANTOM_SECONDS,
+				HOST_SILENCE_PAUSE_SECONDS))
+			{
 				return;
-			// Do not strip suits during a long host freeze / network stall where no suit updates are arriving at all.
-			if (_lastAnyHeardAt > 0f && now - _lastAnyHeardAt > HOST_SILENCE_PAUSE_SECONDS)
-				return;
+			}
 
 			var suitSlot = Db.Get().AssignableSlots.Suit;
 			var all = global::Components.Equipment.Items;
@@ -793,7 +846,7 @@ namespace ONI_Together.Networking.Packets.World
 		// proxy; OnUnequip once it is off (Equipment.Unequip runs before it, with isEquipped still set).
 		private static void PushAfterEquipChange(Equippable equippable, bool isUnequip)
 		{
-			if (!MultiplayerSession.IsHostInSession || equippable == null || equippable.IsNullOrDestroyed() || equippable.destroyed)
+			if (!MultiplayerSession.IsHostInSession || ONI_Together.SharedUniverse.LiveWorldSwapGuard.IsSwapping || equippable == null || equippable.IsNullOrDestroyed() || equippable.destroyed)
 				return;
 			// A locker call pushes once it is done; a suit being destroyed is removed on clients by its cleanup packet.
 			if (SuitLockerEquipPacket.InHostCall > 0 || ONI_Together.Patches.World.SideScreen.Assignable_OnCleanUp_Patch.Active)

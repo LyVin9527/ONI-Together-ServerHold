@@ -245,6 +245,8 @@ namespace ONI_Together.Networking.Packets.World
 			LeaveStorage(equippable.gameObject);
 			// Assignable's precondition wants the suit on the duplicant's world.
 			equippable.transform.SetPosition(wearer.transform.GetPosition());
+			if (!equippable.isSpawned && !equippable.isEquipped)
+				equippable.Spawn();
 			if (equippable.assignee != identity)
 				equippable.Assign(identity);
 			if (equippable.TryGetComponent<EquippableWorkable>(out var workable))
@@ -276,6 +278,11 @@ namespace ONI_Together.Networking.Packets.World
 			go.SetActive(true);
 			if (identity.NetId != netId || !NetworkIdentityRegistry.TryGet(netId, out var registered) || !ReferenceEquals(registered, identity))
 				identity.OverrideNetId(netId);
+			// Run Equippable.OnSpawn() synchronously before EquipOn() marks isEquipped=true; otherwise Unity's deferred
+			// Start()->OnSpawn() next frame calls EquipToAssignable()->Equipment.Equip(this) a second time, triggering
+			// OxygenBreather.AddGasProvider's duplicate assert and Klei's error dialog.
+			if (go.TryGetComponent<Equippable>(out var eqSpawn) && eqSpawn != null && !eqSpawn.isSpawned && !eqSpawn.isEquipped)
+				eqSpawn.Spawn();
 			return go;
 		}
 

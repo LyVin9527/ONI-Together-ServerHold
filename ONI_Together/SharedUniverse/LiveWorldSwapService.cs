@@ -77,6 +77,8 @@ namespace ONI_Together.SharedUniverse
 			typeof(FallingWater).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly MethodInfo? GameStepTheSimMethod =
 			typeof(Game).GetMethod("StepTheSim", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? StandardWorkerPasserbyReactableField =
+			typeof(StandardWorker).GetField("passerbyReactable", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
 		public static bool IsSwapInProgress => _isSwapRunning || LiveWorldSwapGuard.IsSwapping;
 
@@ -161,6 +163,57 @@ namespace ONI_Together.SharedUniverse
 			return getter != null ? getter(packet) : 0;
 		}
 
+		private static int TryResolveEntityWorldId(GameObject? go)
+		{
+			var cur = go;
+			for (int hop = 0; hop < 4 && cur != null && !cur.IsNullOrDestroyed(); hop++)
+			{
+				if (cur.TryGetComponent<MinionAssignablesProxy>(out var proxy) && proxy != null)
+				{
+					var target = proxy.GetTargetGameObject();
+					if (target != null && !target.IsNullOrDestroyed() && !ReferenceEquals(target, cur))
+					{
+						cur = target;
+						continue;
+					}
+					return -1;
+				}
+				if (cur.TryGetComponent<Equippable>(out var eq) && eq != null && eq.assignee != null)
+				{
+					var ownerGo = eq.assignee.GetSoleOwner()?.gameObject;
+					if (ownerGo != null && !ownerGo.IsNullOrDestroyed() && !ReferenceEquals(ownerGo, cur))
+					{
+						cur = ownerGo;
+						continue;
+					}
+					return -1;
+				}
+				if (cur.TryGetComponent<Pickupable>(out var pick) && pick != null && pick.storage != null && !pick.storage.IsNullOrDestroyed())
+				{
+					var stGo = pick.storage.gameObject;
+					if (stGo != null && !stGo.IsNullOrDestroyed() && !ReferenceEquals(stGo, cur))
+					{
+						cur = stGo;
+						continue;
+					}
+					return -1;
+				}
+
+				int worldId = cur.GetMyWorldId();
+				if (worldId >= 0)
+					return worldId;
+				int cell = Grid.PosToCell(cur.transform.position);
+				if (Grid.IsValidCell(cell))
+				{
+					int cw = Grid.WorldIdx[cell];
+					if (cw != byte.MaxValue)
+						return cw;
+				}
+				return -1;
+			}
+			return -1;
+		}
+
 		public static bool IsClientPendingSwapForNetId(ulong clientId, int netId)
 		{
 			if (_pendingAcksByWorld.Count == 0 || netId == 0)
@@ -172,17 +225,7 @@ namespace ONI_Together.SharedUniverse
 				return LiveWorldSwapGuard.IsSwapping
 					&& IsClientPendingSwapForWorld(clientId, LiveWorldSwapGuard.SwappingWorldId);
 			}
-			int worldId = identity.gameObject.GetMyWorldId();
-			if (worldId < 0)
-			{
-				int cell = Grid.PosToCell(identity.transform.position);
-				if (Grid.IsValidCell(cell))
-				{
-					int cw = Grid.WorldIdx[cell];
-					if (cw != byte.MaxValue)
-						worldId = cw;
-				}
-			}
+			int worldId = TryResolveEntityWorldId(identity.gameObject);
 			return worldId >= 0 && IsClientPendingSwapForWorld(clientId, worldId);
 		}
 
@@ -211,6 +254,16 @@ namespace ONI_Together.SharedUniverse
 				return IsClientPendingSwapForNetId(clientId, tep.MinionNetId);
 			if (packet is StorageItemPacket sip)
 				return IsClientPendingSwapForNetId(clientId, sip.StorageNetId) || IsClientPendingSwapForNetId(clientId, sip.NetId);
+			if (packet is SuitTankSyncPacket stsp)
+				return IsClientPendingSwapForNetId(clientId, stsp.NetId) || IsClientPendingSwapForNetId(clientId, stsp.LocationNetId);
+			if (packet is SuitLockerEquipPacket slep)
+				return IsClientPendingSwapForNetId(clientId, slep.LockerNetId)
+					|| IsClientPendingSwapForNetId(clientId, slep.MinionNetId)
+					|| IsClientPendingSwapForNetId(clientId, slep.SuitNetId);
+			if (packet is AssignmentPacket ap)
+				return IsClientPendingSwapForCell(clientId, ap.Cell)
+					|| IsClientPendingSwapForNetId(clientId, ap.BuildingNetId)
+					|| IsClientPendingSwapForNetId(clientId, ap.AssigneeNetId);
 			if (packet is EntityChunkStatePacket ecsp)
 				return IsClientPendingSwapForChunk(clientId, ecsp.Chunk, ecsp.GridWidth);
 			if (packet is StorageChunkStatePacket scsp)
@@ -330,6 +383,7 @@ namespace ONI_Together.SharedUniverse
 					ConduitFlowSyncer.ForceRefreshForPlayer(peerId);
 					SolidConduitSyncer.ForceRefreshForPlayer(peerId);
 					CellDeltaSyncer.ForceViewportCatchUpForPlayer(peerId);
+					SuitTankSyncManager.SendJoinSnapshot(peerId);
 				}
 				catch (Exception ex)
 				{
@@ -833,6 +887,19 @@ namespace ONI_Together.SharedUniverse
 						continue;
 
 					LiveWorldSwapGuard.TrackDestroying(go);
+
+					// StandardWorker does not override OnCleanUp(), so its passerbyReactable survives teardown in
+					// GameScenePartitioner and later invokes GetReactionEffect on a destroyed component (ThrowDestroyed NRE).
+					if (StandardWorkerPasserbyReactableField != null && go.TryGetComponent<StandardWorker>(out var worker) && worker != null)
+					{
+						try
+						{
+							if (StandardWorkerPasserbyReactableField.GetValue(worker) is Reactable reactable)
+								reactable.Cleanup();
+							StandardWorkerPasserbyReactableField.SetValue(worker, null);
+						}
+						catch { }
+					}
 
 					// Explicitly unregister every torn-down entity (including inactive Storage items whose Awake/OnDestroy
 					// may never run) so no zombie destroyed KPrefabID remains in KPrefabIDTracker before Phase 4.
@@ -1856,6 +1923,7 @@ namespace ONI_Together.SharedUniverse
 			if (isHost)
 				CellDeltaSyncer.OnWorldLiveSwapped(worldId);
 			ConduitFlowSyncer.OnWorldLiveSwapped(worldId);
+			SuitTankSyncManager.OnWorldLiveSwapped(worldId, isHost);
 			Networking.Synchronization.ThermalSync.OnWorldLiveSwapped(worldId, rect, isHost); // ---- Slice 4b: thermal streams ----
 			SolidConduitSyncer.OnWorldLiveSwapped(rect, clearClientVisualsInRect: false);
 			EntityReconciler.OnWorldLiveSwapped();

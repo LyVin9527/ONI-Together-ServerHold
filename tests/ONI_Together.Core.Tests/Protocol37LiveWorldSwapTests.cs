@@ -7,6 +7,7 @@ using System.Text;
 using Shared.Networking;
 using Shared.ServerMode;
 using Shared.SharedUniverse;
+using Shared.Sync;
 
 internal static class Protocol37LiveWorldSwapTests
 {
@@ -23,6 +24,7 @@ internal static class Protocol37LiveWorldSwapTests
         ("P37 LiveSwap: ExtractTargetWorldForLiveSwap deduplicates InstanceIDs + NetIds (incl. inline Storage/Rail), remaps proxies/suits, and enforces spawn order", ExtractTargetWorldDedupAndOrder),
         ("P39 LiveSwap: CollectPayloadInstanceIds + PlanClientKPrefabIdRelocations relocates colliding client IDs above both spaces while keeping payload unmodified", PlanClientKPrefabIdRelocationsLeavesPayloadUnmodified),
         ("P39 LiveSwap: WorldRect.IntersectsChunk accurately detects interior, straddling, and off-world reconciliation chunks", WorldRectIntersectsChunkBoundaries),
+        ("P39 LiveSwap: SuitPhantomGuard.ShouldRunCheck pauses phantom suit stripping during swap and post-swap grace window", SuitPhantomGuardRespectsSwapGrace),
     };
 
     private static void SpeedSeedDoesNotDragTeammates()
@@ -483,6 +485,21 @@ internal static class Protocol37LiveWorldSwapTests
         AssertFalse(w.IntersectsChunk(0 * 8 + 2, gridWidth));
         // Chunk (2, 3): y=[48..64) -> outside top (touching y=48 exclusively)
         AssertFalse(w.IntersectsChunk(3 * 8 + 2, gridWidth));
+    }
+
+    private static void SuitPhantomGuardRespectsSwapGrace()
+    {
+        // Normal steady-state check runs when enough time passed and host was heard recently.
+        AssertTrue(SuitPhantomGuard.ShouldRunCheck(false, now: 120f, inGameSince: 0f, lastAnyHeardAt: 118f, lastSwapCompletedAt: -1f, phantomSeconds: 45f, hostSilencePauseSeconds: 15f));
+        // Mid-swap check is always skipped.
+        AssertFalse(SuitPhantomGuard.ShouldRunCheck(true, now: 120f, inGameSince: 0f, lastAnyHeardAt: 118f, lastSwapCompletedAt: -1f, phantomSeconds: 45f, hostSilencePauseSeconds: 15f));
+        // Boot warmup period is skipped.
+        AssertFalse(SuitPhantomGuard.ShouldRunCheck(false, now: 30f, inGameSince: 0f, lastAnyHeardAt: 29f, lastSwapCompletedAt: -1f, phantomSeconds: 45f, hostSilencePauseSeconds: 15f));
+        // Post-swap grace period prevents stripping freshly restored suits right after a swap finishes.
+        AssertFalse(SuitPhantomGuard.ShouldRunCheck(false, now: 120f, inGameSince: 0f, lastAnyHeardAt: 119f, lastSwapCompletedAt: 90f, phantomSeconds: 45f, hostSilencePauseSeconds: 15f));
+        AssertTrue(SuitPhantomGuard.ShouldRunCheck(false, now: 136f, inGameSince: 0f, lastAnyHeardAt: 135f, lastSwapCompletedAt: 90f, phantomSeconds: 45f, hostSilencePauseSeconds: 15f));
+        // Host silence pauses phantom stripping.
+        AssertFalse(SuitPhantomGuard.ShouldRunCheck(false, now: 120f, inGameSince: 0f, lastAnyHeardAt: 100f, lastSwapCompletedAt: -1f, phantomSeconds: 45f, hostSilencePauseSeconds: 15f));
     }
 
     private static SaveLoadRootRecord MakeRecord(string tag, float x, float y, int instanceId, int netId)

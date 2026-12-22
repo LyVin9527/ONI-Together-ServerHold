@@ -82,7 +82,7 @@ namespace ONI_Together.Networking.Packets.World
 		{
 			using var _ = Profiler.Scope();
 
-			if (!MultiplayerSession.IsHostInSession || locker == null || equipment == null)
+			if (!MultiplayerSession.IsHostInSession || ONI_Together.SharedUniverse.LiveWorldSwapGuard.IsSwapping || locker == null || equipment == null)
 				return;
 			// Runs in postfixes inside the game's own equip code: never throw there.
 			try { SendInner(locker, equipment, equip, suit); }
@@ -127,6 +127,8 @@ namespace ONI_Together.Networking.Packets.World
 
 		private void DispatchInner()
 		{
+			if (ONI_Together.SharedUniverse.LiveWorldSwapGuard.IsSwapping)
+				return;
 			if (!NetworkIdentityRegistry.TryGetComponent<SuitLocker>(LockerNetId, out var locker) || locker == null
 				|| !NetworkIdentityRegistry.TryGetComponent<MinionIdentity>(MinionNetId, out var minion) || minion == null)
 			{

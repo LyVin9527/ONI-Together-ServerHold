@@ -373,6 +373,19 @@ namespace ONI_Together.SharedUniverse
 		}
 
 		/// <summary>
+		/// Guards StandardWorker.GetReactionEffect against orphaned 3s OneshotReactableLocator completion callbacks
+		/// capturing a duplicant destroyed during LiveWorldSwap teardown (UnityEngine.Component.ThrowDestroyed on OniMoono).
+		/// </summary>
+		[HarmonyPatch(typeof(StandardWorker), "GetReactionEffect", new[] { typeof(GameObject) })]
+		internal static class StandardWorker_GetReactionEffect_Guard
+		{
+			private static bool Prefix(StandardWorker __instance)
+			{
+				return __instance != null && !__instance.IsNullOrDestroyed();
+			}
+		}
+
+		/// <summary>
 		/// Suppresses Klei's fatal ReportErrorDialog and crashed-pause lock while a recoverable LiveWorldSwap is in
 		/// progress: any exception inside the 5-phase swap is caught by LiveWorldSwapService and recovered via solo
 		/// Hot-Join (client) or spliced-save reload (host). Without this guard, an internal Debug.LogError inside

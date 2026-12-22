@@ -132,4 +132,28 @@ namespace Shared.Sync
 		/// <summary>Suits carried by a duplicant are not on the client (it shows a carry visual): their values wait for the store.</summary>
 		public static bool Sends(SuitLocationKind kind) => kind != SuitLocationKind.Carried;
 	}
+
+	/// <summary>Decides when a client may strip a worn suit that has not been reported by the host.</summary>
+	public static class SuitPhantomGuard
+	{
+		public static bool ShouldRunCheck(
+			bool isSwapping,
+			float now,
+			float inGameSince,
+			float lastAnyHeardAt,
+			float lastSwapCompletedAt,
+			float phantomSeconds,
+			float hostSilencePauseSeconds)
+		{
+			if (isSwapping)
+				return false;
+			if (inGameSince < 0f || now - inGameSince < phantomSeconds)
+				return false;
+			if (lastSwapCompletedAt >= 0f && now - lastSwapCompletedAt < phantomSeconds)
+				return false;
+			if (lastAnyHeardAt > 0f && now - lastAnyHeardAt > hostSilencePauseSeconds)
+				return false;
+			return true;
+		}
+	}
 }
