@@ -1,0 +1,1664 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: \n"
+"POT-Creation-Date: \n"
+"PO-Revision-Date: \n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: zh\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Application: Oxygen Not IncludedPOT Version: 2.0\n"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.TITLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.TITLE"
+msgid "Choose your home world"
+msgstr "选择你的母星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.INTRO
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.INTRO"
+msgid "Each player owns one home asteroid in this shared universe.\nEveryone can still visit and work on every asteroid."
+msgstr "在这个共享宇宙里，每位玩家拥有一颗母星。\n所有人仍然可以造访并建设每一颗星球。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.HEADER_WORLD
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.HEADER_WORLD"
+msgid "Asteroid"
+msgstr "星球"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.HEADER_BIOME
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.HEADER_BIOME"
+msgid "Biome"
+msgstr "生态"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.HEADER_STATUS
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.HEADER_STATUS"
+msgid "Status"
+msgstr "状态"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BIOME_FORMAT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BIOME_FORMAT"
+msgid "{0}, {1}"
+msgstr "{0}，{1}"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.START_WORLD_SUFFIX
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.START_WORLD_SUFFIX"
+msgid " (start)"
+msgstr "（起始）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_FREE_CREW
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_FREE_CREW"
+msgid "Free: a new crew is printed"
+msgstr "空闲：将打印一批新复制人"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_FREE_COLONY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_FREE_COLONY"
+msgid "Free: {0} duplicants already live here"
+msgstr "空闲：已有 {0} 名复制人住在这里"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_YOURS
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_YOURS"
+msgid "Your home ({0} duplicants)"
+msgstr "你的母星（{0} 名复制人）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_TAKEN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_TAKEN"
+msgid "Home of {0} ({1} duplicants)"
+msgstr "{0} 的母星（{1} 名复制人）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_NOPOD
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_NOPOD"
+msgid "No Printing Pod"
+msgstr "没有打印舱"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_PENDING
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.STATUS_PENDING"
+msgid "Claim sent..."
+msgstr "认领已发送……"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.DETAIL_PRINT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.DETAIL_PRINT"
+msgid "Claiming {0} prints a starting crew of {1} duplicants at its Printing Pod.\nChoose them with the game's cards, or let the host roll them."
+msgstr "认领 {0} 会在它的打印舱打印 {1} 名初始复制人。\n可以用游戏自带的卡片挑选，也可以交给主机随机。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.DETAIL_TAKE_OVER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.DETAIL_TAKE_OVER"
+msgid "{0} already has {1} duplicants (the crew of the universe's first landing).\nClaiming it makes them yours; nobody new is printed."
+msgstr "{0} 已有 {1} 名复制人（宇宙创建时着陆的那批）。\n认领后他们归你，不会再打印新的复制人。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_CHOOSE_CREW
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_CHOOSE_CREW"
+msgid "Choose crew..."
+msgstr "挑选复制人……"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_RANDOM_CREW
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_RANDOM_CREW"
+msgid "Claim with a random crew"
+msgstr "随机复制人并认领"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_MOVE_IN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_MOVE_IN"
+msgid "Make it my home"
+msgstr "设为我的母星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_LATER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_LATER"
+msgid "Later"
+msgstr "稍后"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_CLOSE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BUTTON_CLOSE"
+msgid "Close"
+msgstr "关闭"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.TOOLTIP_CHOOSE_CREW
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.TOOLTIP_CHOOSE_CREW"
+msgid "Pick the starting duplicants on the game's own cards (reroll, interests, standard or bionic)."
+msgstr "用游戏自带的卡片挑选初始复制人（重新随机、兴趣、标准或仿生）。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.TOOLTIP_RANDOM_CREW
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.TOOLTIP_RANDOM_CREW"
+msgid "The host rolls three starting duplicants for you."
+msgstr "由主机为你随机三名初始复制人。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.TOOLTIP_LATER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.TOOLTIP_LATER"
+msgid "Close the picker. It stays in the pause menu (Home World)."
+msgstr "关闭选择界面。之后可在暂停菜单（母星）里再次打开。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_WAITING
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_WAITING"
+msgid "Waiting for the host to describe the universe..."
+msgstr "正在等待主机发送宇宙信息……"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_NOT_SHARED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_NOT_SHARED"
+msgid "This game is not a shared universe."
+msgstr "这局游戏不是共享宇宙。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_HAS_HOME
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_HAS_HOME"
+msgid "Your home is {0}."
+msgstr "你的母星是 {0}。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_PENDING
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_PENDING"
+msgid "Claim for {0} sent. Waiting for the host (it waits while a player is joining)..."
+msgstr "已发送对 {0} 的认领，正在等待主机（有玩家正在加入时主机会先等待）……"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_NOTHING_OFFERED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_NOTHING_OFFERED"
+msgid "No home world is free right now."
+msgstr "现在没有空闲的母星。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_NOTHING_SELECTED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_NOTHING_SELECTED"
+msgid "Select a free home world."
+msgstr "请选择一颗空闲的母星。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_NO_KEY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.BLOCK_NO_KEY"
+msgid "This game has no lasting player id, so it cannot own a home."
+msgstr "这局游戏没有持久的玩家标识，无法拥有母星。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.LAST_REFUSED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.LAST_REFUSED"
+msgid "The host refused the last claim: {0}"
+msgstr "主机拒绝了上一次认领：{0}"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.LAST_NO_ANSWER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.LAST_NO_ANSWER"
+msgid "The host did not answer the last claim ({0}). Try again."
+msgstr "主机没有回应上一次认领（{0}），请重试。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.NOT_SENT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.PICKER.NOT_SENT"
+msgid "Not sent: {0}"
+msgstr "未发送：{0}"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.TITLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.TITLE"
+msgid "Starting crew for {0}"
+msgstr "{0} 的初始复制人"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.HINT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.HINT"
+msgid "Reroll and adjust them as at the start of a new colony. They arrive at the Printing Pod of {0}."
+msgstr "像开新殖民地时一样重新随机或调整他们。他们会出现在 {0} 的打印舱。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.BUTTON_CONFIRM
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.BUTTON_CONFIRM"
+msgid "Claim with this crew"
+msgstr "用这批复制人认领"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.BUTTON_BACK
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.BUTTON_BACK"
+msgid "Back"
+msgstr "返回"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.UNAVAILABLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CREW.UNAVAILABLE"
+msgid "The duplicant cards could not be opened ({0}). Use \"Claim with a random crew\" instead."
+msgstr "无法打开复制人卡片（{0}）。请改用“随机复制人并认领”。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.UNKNOWN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.UNKNOWN"
+msgid "Unknown"
+msgstr "未知"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.TERRA
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.TERRA"
+msgid "Terra"
+msgstr "类地"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.FOREST
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.FOREST"
+msgid "Forest"
+msgstr "森林"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.SWAMP
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.SWAMP"
+msgid "Swamp"
+msgstr "沼泽"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.PREHISTORIC
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.PREHISTORIC"
+msgid "Prehistoric"
+msgstr "史前"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.AQUATIC
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.AQUATIC"
+msgid "Aquatic"
+msgstr "水生"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.FROZEN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.FROZEN"
+msgid "Frozen (Ceres)"
+msgstr "冰冻（谷神星）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.METALLIC_SWAMP
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.METALLIC_SWAMP"
+msgid "Metallic Swampy"
+msgstr "金属沼泽"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.BADLANDS
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.BADLANDS"
+msgid "Badlands"
+msgstr "荒地"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.FLIPPED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.FLIPPED"
+msgid "Flipped"
+msgstr "倒置"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.RADIOACTIVE_OCEAN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.RADIOACTIVE_OCEAN"
+msgid "Radioactive Ocean"
+msgstr "辐射海洋"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.SHATTERED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.SHATTERED"
+msgid "Shattered Ceres"
+msgstr "破碎谷神星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.ARBORIA
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.ARBORIA"
+msgid "Arboria"
+msgstr "乔木林"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.ARIDIO
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.ARIDIO"
+msgid "Aridio"
+msgstr "干旱"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.OASIS
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.OASIS"
+msgid "Oasisse"
+msgstr "绿洲"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.OCEANIA
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.OCEANIA"
+msgid "Oceania"
+msgstr "海洋"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.VOLCANIC
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.BIOMES.VOLCANIC"
+msgid "Volcanea"
+msgstr "火山"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.DIFFICULTY.UNKNOWN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.DIFFICULTY.UNKNOWN"
+msgid "difficulty unknown"
+msgstr "难度未知"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.DIFFICULTY.EASY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.DIFFICULTY.EASY"
+msgid "easy"
+msgstr "简单"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.DIFFICULTY.MEDIUM
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.DIFFICULTY.MEDIUM"
+msgid "medium"
+msgstr "中等"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.DIFFICULTY.HARD
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.DIFFICULTY.HARD"
+msgid "hard"
+msgstr "困难"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.CLAIMED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.CLAIMED"
+msgid "claimed, starting crew printed"
+msgstr "已认领，初始复制人已打印"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.CLAIMEDEXISTINGCOLONY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.CLAIMEDEXISTINGCOLONY"
+msgid "claimed, the duplicants living there are yours"
+msgstr "已认领，住在那里的复制人归你了"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.ALREADYYOURS
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.ALREADYYOURS"
+msgid "already your home"
+msgstr "已经是你的母星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.INVALIDPLAYER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.INVALIDPLAYER"
+msgid "this player cannot own a home (no lasting player id)"
+msgstr "该玩家无法拥有母星（没有持久的玩家标识）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.NOTCLAIMABLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.NOTCLAIMABLE"
+msgid "not one of the universe's home worlds"
+msgstr "不是这个宇宙的母星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.TAKENBYOTHER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.TAKENBYOTHER"
+msgid "another player owns this world"
+msgstr "另一位玩家拥有这颗星球"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.ALREADYHASHOME
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.ALREADYHASHOME"
+msgid "you already have a home"
+msgstr "你已经有母星了"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.NOTSHAREDUNIVERSE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.NOTSHAREDUNIVERSE"
+msgid "this save is not a shared universe"
+msgstr "这个存档不是共享宇宙"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.UNKNOWNPLAYER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.UNKNOWNPLAYER"
+msgid "the host does not know this connection yet"
+msgstr "主机还不认识这个连接"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.NOPRINTINGPOD
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.NOPRINTINGPOD"
+msgid "the world has no Printing Pod"
+msgstr "这颗星球没有打印舱"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.INVALIDCREW
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.INVALIDCREW"
+msgid "the chosen crew was not valid"
+msgstr "选择的复制人无效"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.SPAWNFAILED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.SPAWNFAILED"
+msgid "printing the crew failed"
+msgstr "打印复制人失败"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.EXPIRED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.OUTCOMES.EXPIRED"
+msgid "the request expired while players were joining"
+msgstr "有玩家加入期间请求已过期"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.MENU.HOME_WORLD
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.MENU.HOME_WORLD"
+msgid "Home World"
+msgstr "母星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CHAT.HOMES_FREE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CHAT.HOMES_FREE"
+msgid "Shared universe: {0} home worlds are free and you have none yet. Pick one in the pause menu (Home World)."
+msgstr "共享宇宙：有 {0} 颗母星空闲，你还没有母星。可在暂停菜单（母星）里选择。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CHAT.CLAIMED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CHAT.CLAIMED"
+msgid "{0} claimed {1} as their home ({2} duplicants printed)."
+msgstr "{0} 认领了 {1} 作为母星（打印了 {2} 名复制人）。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CHAT.MOVED_IN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CHAT.MOVED_IN"
+msgid "{0} made {1} their home."
+msgstr "{0} 把 {1} 设为了母星。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CHAT.REFUSED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CHAT.REFUSED"
+msgid "Claim refused: {0}"
+msgstr "认领被拒绝：{0}"
+
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.TITLE
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.TITLE"
+msgid "Sync HUD (Shift+F3)"
+msgstr "同步面板（Shift+F3）"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.ROLE_HOST
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.ROLE_HOST"
+msgid "Host"
+msgstr "主机"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.ROLE_CLIENT
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.ROLE_CLIENT"
+msgid "Client"
+msgstr "客户端"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.NOT_IN_SESSION
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.NOT_IN_SESSION"
+msgid "Not in a multiplayer session."
+msgstr "当前不在联机会话中。"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.TICK
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.TICK"
+msgid "Server tick: {0} TPS configured, {1:F1}/s measured"
+msgstr "服务器 tick：设定 {0} TPS，实测 {1:F1}/秒"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.TICK_CLIENT
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.TICK_CLIENT"
+msgid "Server tick: {0} TPS configured (host's setting applies)"
+msgstr "服务器 tick：设定 {0} TPS（以主机设置为准）"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.SPEED
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.SPEED"
+msgid "Game speed: {0}"
+msgstr "游戏速度：{0}"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.PAUSED
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.PAUSED"
+msgid "paused"
+msgstr "已暂停"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.RTT
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.RTT"
+msgid "RTT: {0}"
+msgstr "往返延迟：{0}"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.TRAFFIC_IN
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.TRAFFIC_IN"
+msgid "In: {0:F1} KB/s, {1:F0} packets/s"
+msgstr "下行：{0:F1} KB/秒，{1:F0} 包/秒"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.TRAFFIC_OUT
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.TRAFFIC_OUT"
+msgid "Out: {0:F1} KB/s, {1:F0} packets/s"
+msgstr "上行：{0:F1} KB/秒，{1:F0} 包/秒"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.POSITIONS
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.POSITIONS"
+msgid "Position updates: {0:F0}/s, drawn {1:F0} ms behind"
+msgstr "位置更新：{0:F0}/秒，显示滞后 {1:F0} 毫秒"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.POSITIONS_HOST
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.POSITIONS_HOST"
+msgid "Duplicant updates sent: {0:F0}/s full rate, {1:F0}/s off-world snapshots"
+msgstr "已发复制人更新：全速 {0:F0}/秒，其他星球快照 {1:F0}/秒"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.ENTITY_EVENTS
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.ENTITY_EVENTS"
+msgid "Last minute: {0} snaps, {1} resyncs, {2} holds, {3} anim overrides"
+msgstr "最近一分钟：瞬移 {0}，重同步 {1}，停顿 {2}，动画覆盖 {3}"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.CELL_SYNC
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.CELL_SYNC"
+msgid "Cell sync ({0}): view {1} ms, world {2} ms, other {3} ms"
+msgstr "格子同步（{0}）：视野 {1} 毫秒，本星球 {2} 毫秒，其他 {3} 毫秒"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.CELL_TIERS
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.CELL_TIERS"
+msgid "Player {0}: chunks {1} / {2} / {3}, budget {4:F0} B/s"
+msgstr "玩家 {0}：区块 {1} / {2} / {3}，预算 {4:F0} B/秒"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.COMMANDS
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.COMMANDS"
+msgid "Commands: {0} pending, {1} rejected, {2} lost"
+msgstr "指令：待确认 {0}，被拒 {1}，丢失 {2}"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.COMMANDS_OFF
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.COMMANDS_OFF"
+msgid "Commands: pipeline off"
+msgstr "指令：指令管线已关闭"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.CLOCK
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.CLOCK"
+msgid "Host clock: {0:+0;-0} ms vs. this PC"
+msgstr "主机时钟：比本机 {0:+0;-0} 毫秒"
+
+#. ONI_Together.STRINGS.UI.SYNC_HUD.CLOCK_UNKNOWN
+msgctxt "ONI_Together.STRINGS.UI.SYNC_HUD.CLOCK_UNKNOWN"
+msgid "Host clock: no position sample yet"
+msgstr "主机时钟：尚无位置样本"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.HEADERS.A_SERVER_MODE
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.HEADERS.A_SERVER_MODE"
+msgid "Server Mode & Shared Universe"
+msgstr "服务器模式与共享宇宙"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.DEDICATED_SERVER
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.DEDICATED_SERVER"
+msgid "Dedicated Server (Host Does Not Play)"
+msgstr "专用服务器（主机不参与游戏）"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.PAUSE_WHILE_EMPTY
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.PAUSE_WHILE_EMPTY"
+msgid "Pause While Nobody Is Connected"
+msgstr "无人连接时暂停"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.RESUME_WHEN_ALL_READY
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.RESUME_WHEN_ALL_READY"
+msgid "Resume When Every Player Is Ready"
+msgstr "所有玩家就绪后恢复运行"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.PER_WORLD_IMMIGRATION
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.PER_WORLD_IMMIGRATION"
+msgid "One Printing Pod Timer Per Home"
+msgstr "每颗母星独立的打印舱计时"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.STORY_TRAITS
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.STORY_TRAITS"
+msgid "Story Traits Of New Universes"
+msgstr "新宇宙的故事特质"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.COMMAND_PIPELINE
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.COMMAND_PIPELINE"
+msgid "Confirmed Player Actions (Command Pipeline)"
+msgstr "主机确认的玩家操作（命令管线）"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.DEDICATED_SERVER
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.DEDICATED_SERVER"
+msgid "Shared universe: this game only hosts. It claims no home, and the start world with its first duplicants goes to the first player who claims it.\nTurn it off to play on the host yourself (the host then owns the start world).\n\nThe environment variable ONI_TOGETHER_SERVER=1 forces it on."
+msgstr "共享宇宙：这台游戏只负责开服，不认领母星；起始世界和它的第一批复制人归第一个认领它的玩家。\n关掉它则主机自己也玩（主机拥有起始世界）。\n\n环境变量 ONI_TOGETHER_SERVER=1 会强制打开。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.PAUSE_WHILE_EMPTY
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.PAUSE_WHILE_EMPTY"
+msgid "Keep the game paused while no player is connected. Meant for a dedicated server; a host who plays should leave it off.\n\nONI_TOGETHER_SERVER=1 forces it on."
+msgstr "没有玩家连接时保持暂停。用于专用服务器；自己也玩的主机应保持关闭。\n\nONI_TOGETHER_SERVER=1 会强制打开。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.RESUME_WHEN_ALL_READY
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.RESUME_WHEN_ALL_READY"
+msgid "Give back the mod's own pause (server start, a player joining, a hard sync) once every player is ready.\nOff: the game stays paused and one unpause resumes it. A player's own pause always stays."
+msgstr "所有玩家就绪后，撤销模组自己加的暂停（开服、有人加入、硬同步）。\n关闭：游戏保持暂停，取消暂停一次即可恢复。玩家自己按的暂停始终保留。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.PER_WORLD_IMMIGRATION
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.PER_WORLD_IMMIGRATION"
+msgid "Shared universe: every claimed home's Printing Pod has its own timer and its own printables.\nOff: the game's single timer for every pod. Read when a save loads.\n\nONI_TOGETHER_PER_WORLD_IMMIGRATION=0/1 overrides it."
+msgstr "共享宇宙：每颗已认领母星的打印舱有自己的计时和自己的可打印选项。\n关闭：所有打印舱共用游戏原本的一个计时。读档时生效。\n\nONI_TOGETHER_PER_WORLD_IMMIGRATION=0/1 会覆盖它。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.STORY_TRAITS
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.STORY_TRAITS"
+msgid "Story traits of a new shared universe: none (the same seed always gives the same universe), random (five, as a new game picks them), all, or story ids separated by commas.\n\nONI_TOGETHER_STORY_TRAITS overrides it."
+msgstr "新共享宇宙的故事特质：none（同一种子总是同一个宇宙）、random（像新游戏一样随机 5 个）、all（全部），或用逗号分隔的故事 ID。\n\nONI_TOGETHER_STORY_TRAITS 会覆盖它。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.COMMAND_PIPELINE
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.COMMAND_PIPELINE"
+msgid "Clients send their tool actions and building settings as numbered commands that the host confirms; refused cells are put back and the player gets a message.\nOff: the older unconfirmed packets.\n\nONI_TOGETHER_COMMAND_PIPELINE=0/1 overrides it."
+msgstr "客户端把工具操作和建筑设置作为带编号的命令发给主机确认；被拒绝的格子会还原，玩家会收到提示。\n关闭：使用旧的、不确认的数据包。\n\nONI_TOGETHER_COMMAND_PIPELINE=0/1 会覆盖它。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MENU_BUTTON
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MENU_BUTTON"
+msgid "Host shared universe"
+msgstr "新建共享宇宙"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.TITLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.TITLE"
+msgid "Host a shared universe"
+msgstr "新建共享宇宙"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.INTRO
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.INTRO"
+msgid "Creates a new universe in which every player claims a home asteroid.\nEveryone can still visit and work on every asteroid."
+msgstr "创建一个多人共享宇宙，每位玩家认领一颗母星，仍可互相拜访与协作。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.COLONY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.COLONY"
+msgid "Colony name"
+msgstr "殖民地名称"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.COLONY_HINT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.COLONY_HINT"
+msgid "random"
+msgstr "随机"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SEED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SEED"
+msgid "Seed"
+msgstr "种子"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SEED_HINT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SEED_HINT"
+msgid "random"
+msgstr "随机"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOMES
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOMES"
+msgid "Home asteroids"
+msgstr "母星数量"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOMES_VALUE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOMES_VALUE"
+msgid "{0} homes: {1}"
+msgstr "{0} 颗母星：{1}"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOMES_UNAVAILABLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOMES_UNAVAILABLE"
+msgid "{0} homes need DLC that is not active: {1}"
+msgstr "{0} 颗母星需要未启用的 DLC：{1}"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES"
+msgid "Story traits"
+msgstr "故事特质"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES_NONE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES_NONE"
+msgid "None (a seed always gives the same universe)"
+msgstr "无（同一种子总是同一个宇宙）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES_RANDOM
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES_RANDOM"
+msgid "Five at random, like a new game"
+msgstr "像新游戏一样随机 5 个"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES_ALL
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES_ALL"
+msgid "All"
+msgstr "全部"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES_LIST
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STORIES_LIST"
+msgid "Custom: {0}"
+msgstr "自定义：{0}"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PRINTING
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PRINTING"
+msgid "Printing Pods"
+msgstr "打印舱"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PRINTING_PER_WORLD
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PRINTING_PER_WORLD"
+msgid "Each home prints on its own timer"
+msgstr "每颗母星独立计时打印"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PRINTING_SHARED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PRINTING_SHARED"
+msgid "One timer for every pod (vanilla)"
+msgstr "所有打印舱共用一个计时（原版）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ROLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ROLE"
+msgid "This computer"
+msgstr "这台电脑"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ROLE_PLAY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ROLE_PLAY"
+msgid "I play too (I get the start world)"
+msgstr "我也玩（我拥有起始世界）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ROLE_DEDICATED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ROLE_DEDICATED"
+msgid "Dedicated server (I only host)"
+msgstr "专用服务器（只开服）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.TRANSPORT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.TRANSPORT"
+msgid "Connection"
+msgstr "连接方式"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.TRANSPORT_STEAM
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.TRANSPORT_STEAM"
+msgid "Steam (friends join through Steam)"
+msgstr "Steam（好友通过 Steam 加入）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.TRANSPORT_LAN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.TRANSPORT_LAN"
+msgid "LAN / IP address"
+msgstr "局域网 / IP 地址"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STEAM_UNAVAILABLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STEAM_UNAVAILABLE"
+msgid "Steam is not running, so only LAN hosting is possible."
+msgstr "Steam 没有运行，只能用局域网开服。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.FRIENDS_ONLY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.FRIENDS_ONLY"
+msgid "Steam friends only"
+msgstr "仅限 Steam 好友"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.IP
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.IP"
+msgid "Address players connect to"
+msgstr "玩家连接的地址"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PORT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PORT"
+msgid "Port"
+msgstr "端口"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.LOBBY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.LOBBY"
+msgid "Max players"
+msgstr "最多玩家数"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.LOBBY_HINT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.LOBBY_HINT"
+msgid "{0}"
+msgstr "{0}"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.CHANGE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.CHANGE"
+msgid "Change"
+msgstr "更改"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ON
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ON"
+msgid "On"
+msgstr "开"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.OFF
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.OFF"
+msgid "Off"
+msgstr "关"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ENV_NOTE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ENV_NOTE"
+msgid "Set for this session by {0}."
+msgstr "本次运行由 {0} 决定。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.NEXT_STEPS_PLAY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.NEXT_STEPS_PLAY"
+msgid "After the worlds are generated, pick your starting crew and press Embark. Hosting starts after the first save."
+msgstr "世界生成后，挑选你的初始复制人并点击“出发”。首次存档后开始开服。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.NEXT_STEPS_DEDICATED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.NEXT_STEPS_DEDICATED"
+msgid "The first landing's crew is picked automatically; hosting starts after the first save. The first player to claim the start world takes over that crew."
+msgstr "第一批复制人自动选定，首次存档后开始开服。第一个认领起始世界的玩家接手这批复制人。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.BUTTON_CREATE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.BUTTON_CREATE"
+msgid "Create and host"
+msgstr "创建并开服"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.BUTTON_CANCEL
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.BUTTON_CANCEL"
+msgid "Cancel"
+msgstr "取消"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.BUSY
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.BUSY"
+msgid "A new universe is already being created."
+msgstr "已经在创建一个新宇宙了。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.NOT_ON_MAIN_MENU
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.NOT_ON_MAIN_MENU"
+msgid "Start a shared universe from the main menu."
+msgstr "请从主菜单开始共享宇宙。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.FAILED_TITLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.FAILED_TITLE"
+msgid "Shared universe"
+msgstr "共享宇宙"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.FAILED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.FAILED"
+msgid "Creating the shared universe stopped: {0}\n\nThe game log has the details (search for \"auto new\")."
+msgstr "创建共享宇宙中止：{0}\n\n详情见游戏日志（搜索 \"auto new\"）。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOSTING_CHAT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOSTING_CHAT"
+msgid "The shared universe is hosted ({0}). Players join through the Multiplayer menu and claim a home in the pause menu (Home World)."
+msgstr "共享宇宙已开服（{0}）。玩家通过“多人游戏”菜单加入，并在暂停菜单（母星）里认领母星。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOSTING_STEAM
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.HOSTING_STEAM"
+msgid "Steam lobby"
+msgstr "Steam 大厅"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.COLONYNAME
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.COLONYNAME"
+msgid "The colony name may use up to 40 letters, digits, spaces, '-' and '_'."
+msgstr "殖民地名称最多 40 个字符，只能用文字、数字、空格、'-' 和 '_'。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.SEED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.SEED"
+msgid "The seed must be a whole number from 0 to 2147483647, or blank for a random one."
+msgstr "种子必须是 0 到 2147483647 之间的整数，留空则随机。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.HOMES
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.HOMES"
+msgid "That number of homes is not available."
+msgstr "没有这个数量的母星布局。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.STORYTRAITS
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.STORYTRAITS"
+msgid "The story traits must be none, random, all or story ids separated by commas."
+msgstr "故事特质必须是 none、random、all，或用逗号分隔的故事 ID。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.IP
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.IP"
+msgid "Enter the address players connect to."
+msgstr "请输入玩家连接的地址。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.PORT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.PORT"
+msgid "The port must be between 1 and 65535."
+msgstr "端口必须在 1 到 65535 之间。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.LOBBYSIZE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.PROBLEMS.LOBBYSIZE"
+msgid "Max players must be between {0} and {1}, or blank."
+msgstr "最多玩家数必须在 {0} 到 {1} 之间，或留空。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME"
+msgid "ONI Together Shared Universe"
+msgstr "ONI Together 共享宇宙"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_HOMES
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_HOMES"
+msgid "ONI Together Shared Universe ({0} homes)"
+msgstr "ONI Together 共享宇宙（{0} 颗母星）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_CLASSIC
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_CLASSIC"
+msgid "ONI Together Shared Universe (Classic)"
+msgstr "ONI Together 共享宇宙（经典大星球）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_MIXED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_MIXED"
+msgid "ONI Together Shared Universe (Classic + Moonlet Mixed)"
+msgstr "ONI Together 共享宇宙（经典+小卫星混合）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_LARGE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_LARGE"
+msgid "ONI Together Shared Universe (Large, 32 worlds)"
+msgstr "ONI Together 共享宇宙（大宇宙 · 32 颗星）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_LARGE_CLASSIC
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_LARGE_CLASSIC"
+msgid "ONI Together Shared Universe (Large Classic, 32 worlds)"
+msgstr "ONI Together 共享宇宙（大宇宙 · 经典大星球）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_LARGE_MIXED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_LARGE_MIXED"
+msgid "ONI Together Shared Universe (Large Mixed, 32 worlds)"
+msgstr "ONI Together 共享宇宙（大宇宙 · 经典+小卫星混合）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_24_CLASSIC
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.NAME_24_CLASSIC"
+msgid "ONI Together Shared Universe (24-World Classic, 8 homes)"
+msgstr "ONI Together 共享宇宙（24星经典 · 8颗母星）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.STYLE_TAG_CLASSIC
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.STYLE_TAG_CLASSIC"
+msgid "Classic"
+msgstr "经典大星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.STYLE_TAG_MOONLET
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.STYLE_TAG_MOONLET"
+msgid "Moonlet"
+msgstr "小卫星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DESCRIPTION
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DESCRIPTION"
+msgid "Multiplayer universe for ONI Together: {0} starting moonlets for players to claim ({1}) and shared outer worlds. Requires {2}.\nBest started from the Multiplayer menu (Host shared universe)."
+msgstr "ONI Together 的多人宇宙：{0} 颗供玩家认领的起始小卫星（{1}），外加共享的外围星球。需要 {2}。\n建议从“多人游戏”菜单（主持共享宇宙）开始。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DLC_EXPANSION1
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DLC_EXPANSION1"
+msgid "Spaced Out!"
+msgstr "眼冒金星！"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DLC_DLC2
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DLC_DLC2"
+msgid "the Frosty Planet Pack"
+msgstr "冰霜星球包"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DLC_DLC4
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DLC_DLC4"
+msgid "the Prehistoric Planet Pack"
+msgstr "史前星球包"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DLC_DLC5
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.DLC_DLC5"
+msgid "the Aquatic Planet Pack"
+msgstr "水生星球包"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.LIST_AND
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.CLUSTER.LIST_AND"
+msgid " and "
+msgstr "和"
+
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.CELL_INTEREST_SYNC
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.CELL_INTEREST_SYNC"
+msgid "Per-Player Cell Sync (High Tick)"
+msgstr "按玩家同步格子（高频同步）"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.DUPE_WORLD_INTEREST
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.DUPE_WORLD_INTEREST"
+msgid "Lower Rate For Duplicants On Other Worlds"
+msgstr "其他星球的复制人降频同步"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.CELL_RESYNC
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.CELL_RESYNC"
+msgid "Chunk Repair (Cell Resync)"
+msgstr "区块修复（格子重同步）"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.STORAGE_RECONCILE
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.STORAGE_RECONCILE"
+msgid "Storage Contents From The Host"
+msgstr "仓储内容以主机为准"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.ROCKET_SYNC
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.ROCKET_SYNC"
+msgid "Rocket Sync"
+msgstr "火箭同步"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.CELL_INTEREST_SYNC
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.CELL_INTEREST_SYNC"
+msgid "Send world cell changes per player: the cells on screen several times a second, the rest of the viewed world and the other worlds less often, within a byte budget per player.\nOff: the older shared scan for everyone. Chunk Repair needs it. Host setting, applies at once."
+msgstr "按玩家发送格子变化：屏幕内的格子每秒多次，所看星球的其余部分和其他星球间隔更长，受每位玩家的字节预算限制。\n关闭：所有人共用旧的统一扫描。区块修复依赖它。主机设置，立即生效。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.DUPE_WORLD_INTEREST
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.DUPE_WORLD_INTEREST"
+msgid "Players looking at another world receive the host's duplicants as low-rate snapshots instead of full-rate movement, which saves bandwidth.\nOff: every duplicant at full rate to every player. Host setting, applies at once."
+msgstr "正在看别的星球的玩家以低频快照接收主机的复制人，而不是全速移动，以节省流量。\n关闭：所有复制人都全速发给所有玩家。主机设置，立即生效。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.CELL_RESYNC
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.CELL_RESYNC"
+msgid "The host regularly compares 16x16 chunks of the world each player looks at with that player's copy and resends the chunks that drifted.\nNeeds Per-Player Cell Sync. Host setting, applies at once."
+msgstr "主机定期把每位玩家正在看的星球按 16x16 区块与该玩家的副本比较，重发出现偏差的区块。\n需要“按玩家同步格子”。主机设置，立即生效。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.STORAGE_RECONCILE
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.STORAGE_RECONCILE"
+msgid "Items stored in buildings (fabricator inputs, construction materials, fridges, tanks) are compared with the host's and corrected; clients no longer create stored items themselves.\nOff: every machine fills its own storages, as before. Host setting, applies to every player at once."
+msgstr "建筑里存放的物品（制造机原料、工地材料、冰箱、储罐）与主机比较并纠正；客户端不再自己生成仓储物品。\n关闭：恢复为各台电脑自己填充仓储。主机设置，对所有玩家立即生效。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.ROCKET_SYNC
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.ROCKET_SYNC"
+msgid "Rocket assembly, launch, flight, landing, destinations, fog of war, space POIs and crew run on the host only; clients follow the host and their rocket buttons become requests.\nOff: every machine runs its own rockets, as before (rocket interiors stay host-made). Host setting, applies to every player at once."
+msgstr "火箭组装、发射、飞行、降落、目的地、战争迷雾、太空兴趣点和乘员只在主机运行；客户端跟随主机，点火箭按钮会变成向主机发请求。\n关闭：恢复为各台电脑各自运行火箭（舱内世界仍由主机创建）。主机设置，对所有玩家立即生效。"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.UNOWNED
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.UNOWNED"
+msgid "Nobody"
+msgstr "无人"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_YOURS
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_YOURS"
+msgid "Your research: {0}"
+msgstr "你的研究：{0}"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_TARGET_FORMAT
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_TARGET_FORMAT"
+msgid "{0} (now: {1} {2}%)"
+msgstr "{0}（当前：{1} {2}%）"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_NONE
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_NONE"
+msgid "nothing selected"
+msgstr "未选择"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_OTHERS
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_OTHERS"
+msgid "Other players: {0}"
+msgstr "其他玩家：{0}"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_OTHERS_NONE
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_OTHERS_NONE"
+msgid "Other players: nothing selected"
+msgstr "其他玩家：都未选择研究"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_ROUTING
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.RESEARCH_ROUTING"
+msgid "Research stations on your home work on your queue; stations on unclaimed worlds help {0}."
+msgstr "你母星上的研究站推进你的研究队列；无主星球上的研究站帮助 {0}。"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_VIEW
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_VIEW"
+msgid "Schedules of {0}"
+msgstr "{0} 的作息表"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_VIEW_ALL
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_VIEW_ALL"
+msgid "Schedules of everybody"
+msgstr "所有人的作息表"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_VIEW_TOOLTIP
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_VIEW_TOOLTIP"
+msgid "Click to show the next player's schedules. Anyone may edit any schedule."
+msgstr "点击查看下一位玩家的作息表。任何人都可以编辑任何作息表。"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_NAME_FORMAT
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_NAME_FORMAT"
+msgid "{0}'s Schedule"
+msgstr "{0}的作息表"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_COPY_FORMAT
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.SCHEDULE_COPY_FORMAT"
+msgid "{1} ({0})"
+msgstr "{1}（{0}）"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.TABLE_VIEW
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.TABLE_VIEW"
+msgid "Viewing: {0} (click to switch)"
+msgstr "当前查看：{0}（点击切换）"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.TABLE_VIEW_ALL
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.TABLE_VIEW_ALL"
+msgid "Viewing: Everybody (click to switch)"
+msgstr "当前查看：所有玩家（点击切换）"
+
+#. ONI_Together.STRINGS.UI.PER_PLAYER.TABLE_VIEW_TOOLTIP
+msgctxt "ONI_Together.STRINGS.UI.PER_PLAYER.TABLE_VIEW_TOOLTIP"
+msgid "Click to switch between your colony, other players, and everybody. Default settings apply only to the viewed player."
+msgstr "点击在自己母星、其他玩家与所有玩家之间切换。默认优先级/禁食/就近设置仅对当前查看的玩家生效。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.TITLE
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.TITLE"
+msgid "Printing Pod Mail"
+msgstr "打印舱邮件"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.STATUS
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.STATUS"
+msgid "Outbox: {0} of {1}"
+msgstr "发件箱：{0} / {1}"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.READY
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.READY"
+msgid "Ready to send."
+msgstr "可以发送。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.HOME_FORMAT
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.HOME_FORMAT"
+msgid "{0} ({1})"
+msgstr "{0}（{1}）"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION"
+msgid "Send to: {0}"
+msgstr "寄往：{0}"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION_NONE
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION_NONE"
+msgid "Send to: choose a home"
+msgstr "寄往：请选择一颗母星"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION_TOOLTIP
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION_TOOLTIP"
+msgid "Click to pick the next home. Only other players' claimed homes can receive mail."
+msgstr "点击切换到下一颗母星。只有其他玩家已认领的母星能收件。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.AUTO_ON
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.AUTO_ON"
+msgid "Auto-send when full: on"
+msgstr "装满自动发送：开"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.AUTO_OFF
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.AUTO_OFF"
+msgid "Auto-send when full: off"
+msgstr "装满自动发送：关"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.AUTO_TOOLTIP
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.AUTO_TOOLTIP"
+msgid "When on, the outbox leaves by itself as soon as it reaches its capacity."
+msgstr "打开后，发件箱一装满就自动寄出。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SEND_NOW
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SEND_NOW"
+msgid "Send now"
+msgstr "立即发送"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SEND_NOW_TOOLTIP
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SEND_NOW_TOOLTIP"
+msgid "Send everything in the outbox now. Items keep their mass, temperature, germs and freshness."
+msgstr "立即寄出发件箱里的全部物品。物品的质量、温度、病菌和新鲜度保持不变。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SHIPMENT_TO
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SHIPMENT_TO"
+msgid "To {0}: {1}, arrives in {2}"
+msgstr "寄往 {0}：{1}，{2}后到达"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SHIPMENT_FROM
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SHIPMENT_FROM"
+msgid "From {0}: {1}, arrives in {2}"
+msgstr "来自 {0}：{1}，{2}后到达"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.NO_SHIPMENTS
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.NO_SHIPMENTS"
+msgid "No mail in transit."
+msgstr "没有在途邮件。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_DISABLED
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_DISABLED"
+msgid "Pod mail is off on this server."
+msgstr "本服务器关闭了打印舱邮件。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_NOT_CLAIMED
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_NOT_CLAIMED"
+msgid "Only a claimed home's pod can send mail."
+msgstr "只有已认领母星的打印舱能寄件。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_NO_DESTINATION
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_NO_DESTINATION"
+msgid "Choose a destination first."
+msgstr "请先选择目的地。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_BAD_DESTINATION
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_BAD_DESTINATION"
+msgid "The destination is no longer another player's home."
+msgstr "目的地已不再是其他玩家的母星。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_EMPTY
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.REFUSED_EMPTY"
+msgid "The outbox is empty."
+msgstr "发件箱是空的。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.ARRIVED_POPUP
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.ARRIVED_POPUP"
+msgid "Mail from {0}: {1}"
+msgstr "来自 {0} 的邮件：{1}"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.EXPAND
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.EXPAND"
+msgid "Configure"
+msgstr "展开寄件"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.COLLAPSE
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.COLLAPSE"
+msgid "Hide"
+msgstr "收起"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.EXPAND_TOOLTIP
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.EXPAND_TOOLTIP"
+msgid "Show or hide the cross-asteroid mail item filter, capacity slider, and send controls."
+msgstr "展开或收起跨星寄件的物品筛选、容量滑块与发送控制。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SHIPMENTS_SUMMARY
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SHIPMENTS_SUMMARY"
+msgid "In transit: {0} (next in {1})"
+msgstr "在途邮件：{0} 笔（最近 {1} 后到达）"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SHIPMENTS_MORE
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SHIPMENTS_MORE"
+msgid "...and {0} more in transit"
+msgstr "…以及其余 {0} 笔在途"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.OPEN_CARD
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.OPEN_CARD"
+msgid "Open mail card"
+msgstr "打开寄件卡片"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.CLOSE_CARD
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.CLOSE_CARD"
+msgid "Close mail card"
+msgstr "收起寄件卡片"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.OPEN_CARD_TOOLTIP
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.OPEN_CARD_TOOLTIP"
+msgid "Open the mail card beside this panel: where to send, sending, the mail in transit, the outbox capacity and the items to send (with search)."
+msgstr "在本面板旁打开寄件卡片：选择寄往哪颗母星、发送、查看在途邮件、调整发件箱容量，以及可搜索的寄送物品筛选。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.CARD_TITLE
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.CARD_TITLE"
+msgid "Pod Mail: {0}"
+msgstr "打印舱寄件：{0}"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SECTION_DESTINATION
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SECTION_DESTINATION"
+msgid "Send to"
+msgstr "寄往"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SECTION_SEND
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SECTION_SEND"
+msgid "Sending"
+msgstr "发送"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SECTION_TRANSIT
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SECTION_TRANSIT"
+msgid "In transit"
+msgstr "在途邮件"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SECTION_CAPACITY
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SECTION_CAPACITY"
+msgid "Outbox capacity"
+msgstr "发件箱容量"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.SECTION_FILTER
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.SECTION_FILTER"
+msgid "Items to send"
+msgstr "寄送物品"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.NO_DESTINATIONS
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.NO_DESTINATIONS"
+msgid "No home can receive mail yet: another player has to claim one first."
+msgstr "暂无可寄送的母星：需要其他玩家先认领一颗母星。"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION_CURRENT
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION_CURRENT"
+msgid "{0} (chosen)"
+msgstr "{0}（已选）"
+
+#. ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION_PICK_TOOLTIP
+msgctxt "ONI_Together.STRINGS.UI.POD_MAIL.DESTINATION_PICK_TOOLTIP"
+msgid "Send this pod's mail to this home. Only other players' claimed homes can receive mail."
+msgstr "把这个打印舱的邮件寄往这颗母星。只有其他玩家已认领的母星能收件。"
+
+#. ONI_Together.STRINGS.UI.MAINMENU.MULTIPLAYER.LABEL
+msgctxt "ONI_Together.STRINGS.UI.MAINMENU.MULTIPLAYER.LABEL"
+msgid "MULTIPLAYER"
+msgstr "联机"
+
+#. ONI_Together.STRINGS.UI.PAUSESCREEN.MULTIPLAYER.LABEL
+msgctxt "ONI_Together.STRINGS.UI.PAUSESCREEN.MULTIPLAYER.LABEL"
+msgid "Multiplayer"
+msgstr "联机信息"
+
+#. ONI_Together.STRINGS.UI.PAUSESCREEN.HOSTGAME.LABEL
+msgctxt "ONI_Together.STRINGS.UI.PAUSESCREEN.HOSTGAME.LABEL"
+msgid "Host Game"
+msgstr "开服联机"
+
+#. ONI_Together.STRINGS.UI.PAUSESCREEN.DOHARDSYNC.LABEL
+msgctxt "ONI_Together.STRINGS.UI.PAUSESCREEN.DOHARDSYNC.LABEL"
+msgid "Perform Hard Sync"
+msgstr "立即全量同步"
+
+#. ONI_Together.STRINGS.UI.PAUSESCREEN.ENDSESSION.LABEL
+msgctxt "ONI_Together.STRINGS.UI.PAUSESCREEN.ENDSESSION.LABEL"
+msgid "End Session"
+msgstr "停止开服"
+
+#. ONI_Together.STRINGS.UI.PAUSESCREEN.LEAVESESSION.LABEL
+msgctxt "ONI_Together.STRINGS.UI.PAUSESCREEN.LEAVESESSION.LABEL"
+msgid "Leave Session"
+msgstr "断开连接"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.TOPBAR.LABEL
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.TOPBAR.LABEL"
+msgid "Multiplayer"
+msgstr "联机"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.HOSTINGTITLE
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.HOSTINGTITLE"
+msgid "Hosting"
+msgstr "开服"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.HOSTGAMEBUTTON.TEXT
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.HOSTGAMEBUTTON.TEXT"
+msgid "Host Game"
+msgstr "继续已有的服"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.JOININGTITLE
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.JOININGTITLE"
+msgid "Joining"
+msgstr "加入服务器"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.LAN_SETTINGS.LAN_DISPLAY_NAME
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.LAN_SETTINGS.LAN_DISPLAY_NAME"
+msgid "Display Name"
+msgstr "昵称"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.DISPLAYNAME.TEXT
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.DISPLAYNAME.TEXT"
+msgid "Display Name"
+msgstr "昵称"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.DISPLAYNAME.PLACEHOLDER
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.DISPLAYNAME.PLACEHOLDER"
+msgid "Player"
+msgstr "玩家"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.INPUTS.IPINPUT.TEXTAREA.PLACEHOLDER
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.INPUTS.IPINPUT.TEXTAREA.PLACEHOLDER"
+msgid "Enter IP address..."
+msgstr "输入房主 IP（如 Tailscale 100.x.x.x）..."
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.INPUTS.PORT.TEXTAREA.PLACEHOLDER
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.INPUTS.PORT.TEXTAREA.PLACEHOLDER"
+msgid "Enter Port..."
+msgstr "端口（默认 8090）"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.JOINLANBUTTON.TEXT
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.LANJOIN.JOINLANBUTTON.TEXT"
+msgid "Join LAN address"
+msgstr "加入服务器"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.CANCEL.TEXT
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.MAINMENU.CANCEL.TEXT"
+msgid "Cancel"
+msgstr "返回"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.TITLE
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.TITLE"
+msgid "Host Lobby Settings"
+msgstr "继续已有存档开服"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.LOBBYSIZE.LABEL
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.LOBBYSIZE.LABEL"
+msgid "Lobby Size:"
+msgstr "人数上限："
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.LANHOSTING.IPTARGET.LABEL
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.LANHOSTING.IPTARGET.LABEL"
+msgid "Host IP:"
+msgstr "本机联机 IP："
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.LANHOSTING.PORT.LABEL
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.LANHOSTING.PORT.LABEL"
+msgid "Port"
+msgstr "端口"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.ADDITIONALSETTINGS.TEXT
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.ADDITIONALSETTINGS.TEXT"
+msgid "Additional Lobby Settings"
+msgstr "更多服务器设置"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.BUTTONS.CANCEL.TEXT
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.BUTTONS.CANCEL.TEXT"
+msgid "Cancel"
+msgstr "返回"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.BUTTONS.STARTHOSTING.TEXT
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.HOSTMENU.BUTTONS.STARTHOSTING.TEXT"
+msgid "Start Hosting"
+msgstr "选择存档并开服"
+
+#. ONI_Together.STRINGS.UI.MP_SCREEN.ADDITIONALHOSTSETTINGS.TITLE
+msgctxt "ONI_Together.STRINGS.UI.MP_SCREEN.ADDITIONALHOSTSETTINGS.TITLE"
+msgid "Additional Lobby Settings"
+msgstr "更多服务器设置"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCALE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCALE"
+msgid "Universe scale"
+msgstr "宇宙规模"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCALE_STANDARD
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCALE_STANDARD"
+msgid "Standard (16 worlds · 6 homes)"
+msgstr "标准（16 颗星 · 6 母星）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCALE_MEDIUM24
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCALE_MEDIUM24"
+msgid "Medium Classic (24 worlds · 8 homes)"
+msgstr "中宇宙·经典（24 颗星 · 8 母星）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCALE_LARGE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCALE_LARGE"
+msgid "Large (32 worlds · 12 homes)"
+msgstr "大宇宙（32 颗星 · 12 母星）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STYLE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STYLE"
+msgid "Home start style"
+msgstr "母星风格"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STYLE_MOONLET
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STYLE_MOONLET"
+msgid "Spaced Out Moonlets"
+msgstr "眼冒金星小卫星"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STYLE_CLASSIC
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STYLE_CLASSIC"
+msgid "Classic Asteroids (240x380)"
+msgstr "经典大星球（240×380）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STYLE_MIXED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.STYLE_MIXED"
+msgid "Mixed (Classic + Moonlets)"
+msgstr "混合（经典大星 + 小卫星）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.RESEARCH
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.RESEARCH"
+msgid "Research"
+msgstr "研究模式"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.RESEARCH_PER_PLAYER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.RESEARCH_PER_PLAYER"
+msgid "Per-player target (shared tech tree)"
+msgstr "按玩家选目标（科技树共享）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.RESEARCH_GLOBAL
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.RESEARCH_GLOBAL"
+msgid "One global queue (vanilla)"
+msgstr "全局共用队列（原版）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCHEDULES
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCHEDULES"
+msgid "Schedules"
+msgstr "作息表模式"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCHEDULES_PER_PLAYER
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCHEDULES_PER_PLAYER"
+msgid "Per-player schedules (switchable)"
+msgstr "按玩家分表（可切换查看）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCHEDULES_SHARED
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.SCHEDULES_SHARED"
+msgid "Shared list (vanilla)"
+msgstr "全局共用列表（原版）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL"
+msgid "Printing Pod mail"
+msgstr "打印舱互寄"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_ON_HALF
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_ON_HALF"
+msgid "On (0.5 cycle transit)"
+msgstr "开启（0.5 周期送达）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_ON_INSTANT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_ON_INSTANT"
+msgid "On (instant delivery)"
+msgstr "开启（即时送达）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_ON_ONE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_ON_ONE"
+msgid "On (1 cycle transit)"
+msgstr "开启（1 周期送达）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_ON_CUSTOM
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_ON_CUSTOM"
+msgid "On ({0} cycle transit)"
+msgstr "开启（{0} 周期送达）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_OFF
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.MAIL_OFF"
+msgid "Off"
+msgstr "关闭"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ADDR_KIND_TAILSCALE
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ADDR_KIND_TAILSCALE"
+msgid "Tailscale"
+msgstr "Tailscale"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ADDR_KIND_LAN
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ADDR_KIND_LAN"
+msgid "LAN"
+msgstr "局域网"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ADDR_KIND_LOCAL
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.ADDR_KIND_LOCAL"
+msgid "Local"
+msgstr "本机"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.DETECTED_ADDR
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.DETECTED_ADDR"
+msgid "Detected host address: {0} ({1})"
+msgstr "已自动检测本机地址：{0}（{1}）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.LARGE_CLASSIC_RAM_HINT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.LARGE_CLASSIC_RAM_HINT"
+msgid "Note: Large Classic peaks around 15 GB RAM during worldgen (32 GB host recommended). Large Mixed uses ~13.5 GB."
+msgstr "提示：大宇宙·经典大星球生成时约需 15 GB 内存（建议 32 GB 内存主机）；大宇宙·混合约需 13.5 GB。"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.COPY_ADDRESS_BUTTON
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.COPY_ADDRESS_BUTTON"
+msgid "Copy Server Address ({0})"
+msgstr "复制联机地址（{0}）"
+
+#. ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.COPY_ADDRESS_CHAT
+msgctxt "ONI_Together.STRINGS.UI.SHARED_UNIVERSE.HOST.COPY_ADDRESS_CHAT"
+msgid "Copied server address to clipboard: {0}"
+msgstr "已复制联机地址到剪贴板：{0}"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.QUICK_SL_INTERVAL
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.QUICK_SL_INTERVAL"
+msgid "Quick SL Auto-Checkpoint Interval"
+msgstr "快速 SL 自动检查点周期"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.QUICK_SL_INTERVAL
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.QUICK_SL_INTERVAL"
+msgid "How often the host automatically saves a Quick SL checkpoint (skipping timelapse screenshots, never while paused). Default: every 0.5 cycle (half day)."
+msgstr "主机自动保存快速 SL 检查点的频率（跳过延时摄影截图，暂停时不计时）。默认每 0.5 周期（半天）。"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.QUICK_SL_MAX_COUNT
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TITLES.SERVER_MODE.QUICK_SL_MAX_COUNT"
+msgid "Quick SL Rolling Auto Checkpoints"
+msgstr "快速 SL 自动检查点滚动保留数"
+
+#. ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.QUICK_SL_MAX_COUNT
+msgctxt "ONI_Together.STRINGS.UI.CONFIGURATION.TOOLTIPS.SERVER_MODE.QUICK_SL_MAX_COUNT"
+msgid "Maximum number of automatic Quick SL checkpoints kept on disk (oldest pruned automatically). Manual checkpoints are kept separately."
+msgstr "磁盘上最多滚动保留多少个自动检查点（超出的旧检查点自动清理）；手动存点独立计数保留。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.PLAYER_DISCONNECTED_PAUSED
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.PLAYER_DISCONNECTED_PAUSED"
+msgid "{0} disconnected; the game has been automatically paused."
+msgstr "{0} 已掉线，游戏已自动暂停。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_PAUSE_SAVE
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_PAUSE_SAVE"
+msgid "Quick Save Checkpoint (Ctrl+F5)"
+msgstr "快速存点（Ctrl+F5）"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_PAUSE_LOAD
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_PAUSE_LOAD"
+msgid "Quick Load / Checkpoints (Ctrl+F9)"
+msgstr "快速回档 / 检查点（Ctrl+F9）"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_DIALOG_TITLE
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_DIALOG_TITLE"
+msgid "Quick SL — Checkpoints"
+msgstr "快速 SL —— 检查点管理"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_DIALOG_INTRO
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_DIALOG_INTRO"
+msgid "Host-only checkpoints (skipping timelapse screenshots). Rolling back automatically saves a Pre-SL backup and reloads all connected players to the chosen checkpoint (paused)."
+msgstr "仅房主可操作（存点跳过延时摄影截图）。回档前会自动保留一份 [回档前] 备份，随后所有在线玩家自动重载到所选检查点并停在暂停状态。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INTERVAL_BUTTON
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INTERVAL_BUTTON"
+msgid "Auto Save: {0}"
+msgstr "自动存点：{0}"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_SAVE_NOW_BUTTON
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_SAVE_NOW_BUTTON"
+msgid "Save Checkpoint Now (Ctrl+F5)"
+msgstr "立即存点（Ctrl+F5）"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_LOAD_LATEST_BUTTON
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_LOAD_LATEST_BUTTON"
+msgid "Rollback To Latest: {0}"
+msgstr "回档到最近检查点：{0}"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_ROW_LOAD_BUTTON
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_ROW_LOAD_BUTTON"
+msgid "Rollback"
+msgstr "回档"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLOSE_BUTTON
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLOSE_BUTTON"
+msgid "Close"
+msgstr "关闭"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CONFIRM_TEXT
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CONFIRM_TEXT"
+msgid "Rollback everyone to {0}?\nCurrent progress will be backed up as [Pre-SL] first; all players will automatically reload and start paused."
+msgstr "确认将所有人回档到 {0}？\n回档前会自动保存一份 [回档前] 备份；所有在线玩家会自动重载该检查点，并在加载完成后保持暂停。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CONFIRM_YES
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CONFIRM_YES"
+msgid "Confirm Rollback"
+msgstr "确认回档"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CONFIRM_NO
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CONFIRM_NO"
+msgid "Cancel"
+msgstr "取消"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_EMPTY
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_EMPTY"
+msgid "No checkpoints saved yet. Click 'Save Checkpoint Now' or wait for the next auto-checkpoint."
+msgstr "当前还没有检查点。可点击上方「立即存点」或等待自动存点。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_SAVED_MANUAL
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_SAVED_MANUAL"
+msgid "Saved manual checkpoint: Cycle {0} ({1}%) — press Ctrl+F9 to rollback."
+msgstr "已保存手动检查点：第 {0} 周期 {1}%（按 Ctrl+F9 可回档）。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_SAVED_AUTO
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_SAVED_AUTO"
+msgid "Auto-saved Quick SL checkpoint: Cycle {0} ({1}%)."
+msgstr "已自动保存快速 SL 检查点：第 {0} 周期 {1}%。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_SAVE_FAILED
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_SAVE_FAILED"
+msgid "Could not save checkpoint (see Player.log)."
+msgstr "保存检查点失败（详见 Player.log）。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_RELOAD_FAILED
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_RELOAD_FAILED"
+msgid "Rollback failed: {0}"
+msgstr "回档失败：{0}"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_HOST_RELOADING
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_HOST_RELOADING"
+msgid "Rolling back to checkpoint {0}..."
+msgstr "正在回档到检查点 {0}..."
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_WAITING
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_WAITING"
+msgid "Host is rolling back to checkpoint {0}. Waiting to auto-reconnect..."
+msgstr "房主正在回档到检查点 {0}，请稍候自动重连..."
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_DOWNLOADING
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_DOWNLOADING"
+msgid "Host finished rollback. Downloading checkpoint save..."
+msgstr "房主回档完成，正在同步检查点存档..."
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_TIMEOUT
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_TIMEOUT"
+msgid "Timed out waiting for the host to finish rolling back. You can rejoin manually from the Multiplayer menu."
+msgstr "等待房主回档超时，你可以从主菜单「联机」手动重新加入。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_SAVE_NOW_BUTTON
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_SAVE_NOW_BUTTON"
+msgid "Save Checkpoint Now"
+msgstr "立即保存检查点"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_SAVE_REQUESTED
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_SAVE_REQUESTED"
+msgid "Asked the host to save a checkpoint. The list refreshes once it is saved; the host's reply is shown in chat."
+msgstr "已请求主机保存检查点；保存成功后列表会自动刷新，主机回复显示在聊天栏。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_SAVE_UNAVAILABLE
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_CLIENT_SAVE_UNAVAILABLE"
+msgid "Chat is not ready yet, so the checkpoint request could not be sent."
+msgstr "聊天通道尚未就绪，无法发送保存检查点请求。"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_KIND_AUTO
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_KIND_AUTO"
+msgid "Auto"
+msgstr "自动"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_KIND_MANUAL
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_KIND_MANUAL"
+msgid "Manual"
+msgstr "手动"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_KIND_PRERELOAD
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_KIND_PRERELOAD"
+msgid "Pre-SL"
+msgstr "回档前"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_OFF
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_OFF"
+msgid "Off"
+msgstr "关闭"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_QUARTER
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_QUARTER"
+msgid "Every 0.25 Cycle"
+msgstr "每 0.25 周期（四分之一天）"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_HALF
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_HALF"
+msgid "Every 0.5 Cycle (Half Day)"
+msgstr "每 0.5 周期（半天）"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_FULL
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_FULL"
+msgid "Every 1 Cycle"
+msgstr "每 1 周期（1 天）"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_3M
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_3M"
+msgid "Every 3 Min (Unpaused)"
+msgstr "每 3 分钟（非暂停）"
+
+#. ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_5M
+msgctxt "ONI_Together.STRINGS.UI.SERVER_MODE.QUICK_SL_INT_5M"
+msgid "Every 5 Min (Unpaused)"
+msgstr "每 5 分钟（非暂停）"

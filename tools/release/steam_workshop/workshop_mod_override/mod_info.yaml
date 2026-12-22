@@ -1,0 +1,11 @@
+# Steam Workshop 覆盖元数据（与当前 HEAD `7e3eb417` / Protocol 39 保持一致）
+# - minimumSupportedBuild: 764025（对应 Directory.Build.props 中的 NovBugFix 基线；实测 U60-764961 兼容）
+# - version: 0.8.1-alpha（对应 ONI_Together/ONI_Together.csproj；若改版本号需同步更新）
+# - APIVersion: 2（ONI U50+/U60 现行 Mod API 版本）
+# - ProtocolCompatibility.CurrentProtocolVersion = 39（主机与所有客户端必须协议号与 PacketFingerprint 完全一致）
+# - 未声明 requiredDlcIds / forbiddenDlcIds：Mod 本体兼容各 DLC 组合；
+#   共享宇宙集群布局（worldgen/clusters/OniTogetherSharedUniverse*.yaml）本身按需声明 DLC。
+
+minimumSupportedBuild: 764025
+version: 0.8.1-alpha
+APIVersion: 2

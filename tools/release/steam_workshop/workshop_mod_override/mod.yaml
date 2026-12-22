@@ -1,0 +1,17 @@
+# Steam Workshop 覆盖元数据（Option B 独立身份已定案，兼容 Protocol 39 与现有存档）
+#
+# 身份说明（与 ONI_Together/ONI_Together.csproj 及 Directory.Build.targets 同步）：
+# - staticID: ONI_Together_ServerHold（独立于上游创意工坊 3630759126）
+# - AssemblyName 保持 ONI_Together（DLL 仍为 ONI_Together.dll，兼容现有存档与 Harmony 引用）
+# - 本地老玩家 mods/config/ONI_Together/player_key.txt 会在首次启动时自动复制迁移到
+#   mods/config/ONI_Together_ServerHold/player_key.txt（LocalPlayerKey.TryMigrateLegacyGuidKey）
+# - ONI_Together/Updater/Updater.cs 已禁用对上游 3630759126 的更新查询
+#
+# 发布前合规红线：
+# - 本仓库 LICENSE.md（Lyraedan ONI Together License v1.0）属于 Source-Available 协议，
+#   未经上游作者书面许可，禁止公开分发编译后的二进制/创意工坊包。
+# - 创意工坊详情页文案见 `docs/release/STEAM_WORKSHOP.md`。
+
+title: "Oxygen Not Included Together (Server Hold)"
+description: "Server Mode & Shared Universe fork of Oxygen Not Included Together (based on upstream by Lyraedan). Protocol 39 · 缺氧联机增强版：共享宇宙（6–24 星球）、7×24h 专用服务器、单星独立暂停与热回档、64-Tick 模拟边沿同步及原版 Mono / Moono 跨运行时互通。"
+staticID: ONI_Together_ServerHold

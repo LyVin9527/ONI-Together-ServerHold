@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+	<Import Condition=" !Exists('Directory.Build.props.user') " Project="Directory.Build.props.default" />
+	<Import Condition=" Exists('Directory.Build.props.user') " Project="Directory.Build.props.user" />
+
+	<PropertyGroup>
+		<SolutionDir Condition="'$(SolutionDir)' == '' Or '$(SolutionDir)' == '*Undefined*'">$(MSBuildThisFileDirectory)</SolutionDir>
+		<Optimize>true</Optimize>
+		<!--required when using publicizer or the game gets sad about mismatched access modifiers-->
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<!--gives access to fun newer c# syntax sugar-->
+		<LangVersion>preview</LangVersion>
+		<TargetFramework>netstandard2.1</TargetFramework>
+		<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+		<Deterministic>true</Deterministic>
+		<PathMap>$(MSBuildThisFileDirectory)=/src/</PathMap>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<!--Marks Deprecated warnings as errors, recommended by Klei-->
+		<WarningsAsErrors>CS0618,CS0612</WarningsAsErrors>
+	</PropertyGroup>
+
+
+	<PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+		<Optimize>False</Optimize>
+	</PropertyGroup>
+
+	<!--Game Release Versions-->
+	<PropertyGroup>
+		<WhattaBlast>549456</WhattaBlast>
+		<QoL2023June>560597</QoL2023June>
+		<PackedSnacks>581003</PackedSnacks>
+		<QoL2024Feb>596100</QoL2024Feb>
+		<FrostyPlanetBeta>616718</FrostyPlanetBeta>
+		<FrostyPlanetRelease>622222</FrostyPlanetRelease>
+		<QOL2024NovBeta>641371</QOL2024NovBeta>
+		<QOL2024NovRelease>644960</QOL2024NovRelease>
+		<BionicBoostBeta>645088</BionicBoostBeta>
+		<BionicBoosterRelease>646687</BionicBoosterRelease>
+		<JanuaryHotfix1>648807</JanuaryHotfix1>
+		<JanuaryHotfix2>651155</JanuaryHotfix2>
+		<JanuaryHotfix3>652372</JanuaryHotfix3>
+		<FebruaryQOL_Beta>659075</FebruaryQOL_Beta>
+		<FebruaryQOL_Hotfix3>661174</FebruaryQOL_Hotfix3>
+		<PrehistoricRelease>674504</PrehistoricRelease>
+		<QOL2025NovBeta>699556</QOL2025NovBeta>
+		<QOL2025NovRelease>700386</QOL2025NovRelease>
+		<QOL2026MarchRelease>722606</QOL2026MarchRelease>
+		<BeachedDlcBeta>731233</BeachedDlcBeta>
+		<BeachedDlcRelease>736649</BeachedDlcRelease>
+		<BeacheedDlcHotfix1>737790</BeacheedDlcHotfix1>
+		<NovBugFix>764025</NovBugFix>
+		<!--Latest-->
+		<TargetGameVersion>$(NovBugFix)</TargetGameVersion>
+		
+	</PropertyGroup>
+
+
+	<!--Copyright notice-->
+	<PropertyGroup>
+		<CurrentYear>$([System.DateTime]::Now.ToString(`yyyy`))</CurrentYear>
+		<Author>ItsLuke</Author> <!---->
+		<AssemblyCopyright>Copyright �$(Author) $(CurrentYear)</AssemblyCopyright>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<!--Normal Versions of the main dlls-->
+		<AssemblyNormal>$(GameLibsFolder)/Assembly-CSharp.dll</AssemblyNormal>
+		<AssemblyFirstpassNormal>$(GameLibsFolder)/Assembly-CSharp-firstpass.dll</AssemblyFirstpassNormal>
+		<!--Publicized Versions of the main dlls, everything here is made public-->
+		<AssemblyPublicized>$(SolutionDir)/PublicisedAssembly/Assembly-CSharp_public.dll</AssemblyPublicized>
+		<AssemblyFirstpassPublicized>$(SolutionDir)/PublicisedAssembly/Assembly-CSharp-firstpass_public.dll</AssemblyFirstpassPublicized>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Reference Include="Assembly-CSharp">
+			<HintPath>$(AssemblyPublicized)</HintPath>
+			<Private>False</Private>
+		</Reference>
+		<Reference Include="Assembly-CSharp-firstpass">
+			<HintPath>$(AssemblyFirstpassPublicized)</HintPath>
+			<Private>False</Private>
+		</Reference>
+		<Reference Include="0Harmony">
+			<HintPath>$(GameLibsFolder)/0Harmony.dll</HintPath>
+			<Private>False</Private>
+		</Reference>
+		<Reference Include="FMODUnity">
+			<HintPath>$(GameLibsFolder)/FMODUnity.dll</HintPath>
+			<Private>False</Private>
+		</Reference>
+		<Reference Include="UnityEngine">
+			<HintPath>$(GameLibsFolder)/UnityEngine.dll</HintPath>
+			<Private>False</Private>
+		</Reference>
+		<Reference Include="UnityEngine.CoreModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.CoreModule.dll</HintPath>
+			<Private>False</Private>
+		</Reference>
+		<Reference Include="Newtonsoft.Json">
+			<HintPath>$(GameLibsFolder)/Newtonsoft.Json.dll</HintPath>
+			<Private>False</Private>
+		</Reference>
+		<Reference Include="Unity.TextMeshPro">
+			<HintPath>$(GameLibsFolder)/Unity.TextMeshPro.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.AssetBundleModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.AssetBundleModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.PhysicsModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.PhysicsModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.Physics2DModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.Physics2DModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.ParticleSystemModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.ParticleSystemModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.ImageConversionModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.ImageConversionModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.IMGUIModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.IMGUIModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.TextRenderingModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.TextRenderingModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.UI">
+			<HintPath>$(GameLibsFolder)/UnityEngine.UI.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.UIModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.UIModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.WebRequestModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.UnityWebRequestModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="UnityEngine.InputLegacyModule">
+			<HintPath>$(GameLibsFolder)/UnityEngine.InputLegacyModule.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="com.rlabrecque.steamworks.net">
+			<HintPath>$(GameLibsFolder)\com.rlabrecque.steamworks.net.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="ImGui.NET">
+			<HintPath>$(GameLibsFolder)\ImGui.NET.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="System.Memory">
+			<HintPath>$(GameLibsFolder)\System.Memory.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="System.Runtime.CompilerServices.Unsafe">
+			<HintPath>$(GameLibsFolder)\System.Runtime.CompilerServices.Unsafe.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
+		<Reference Include="ImGui">
+            <HintPath>$(GameLibsFolder)/ImGui.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+	</ItemGroup>
+
+	<ItemGroup Condition="'$(IsPacked)' == 'true'">
+		<PackageReference Include="ILRepack.Lib.MSBuild.Task" Version="*">
+			<PrivateAssets>all</PrivateAssets>
+			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+		</PackageReference>
+	</ItemGroup>
+</Project>

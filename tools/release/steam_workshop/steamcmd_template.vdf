@@ -1,0 +1,25 @@
+// SteamCMD Workshop Upload Template (Sanitized — ZERO real IDs or credentials)
+// Usage (after obtaining written license approval & replacing placeholders):
+//   steamcmd +login <STEAM_USER> +workshop_build_item "<PATH_TO_THIS_VDF>" +quit
+//
+// Notes:
+// - appid "457140" is Oxygen Not Included's public Steam AppID.
+// - For a brand-new item, set "publishedfileid" to "0", run once to obtain your ID,
+//   then replace <STEAM_WORKSHOP_ID> with the assigned numeric ID for future updates.
+// - Start with "visibility" "2" (hidden) for private smoke-testing before switching to "0" (public).
+// - "contentfolder" MUST point to a clean staged Mod folder (NO .pdb, NO .exe, NO Moono,
+//   NO Klei DLLs, NO 3rd-party QoL mods, NO runtime-generated *.pot files).
+// - "previewfile" MUST be <= 1 MB (recommended 1280x720 PNG, e.g. docs/assets/workshop-preview.png).
+// - NEVER commit a filled-in VDF containing real credentials or Steam tokens.
+
+"workshopitem"
+{
+	"appid"		"457140"
+	"publishedfileid"		"<STEAM_WORKSHOP_ID>"
+	"contentfolder"		"<CONTENT_FOLDER>"
+	"previewfile"		"<PREVIEW_PNG>"
+	"visibility"		"2"
+	"title"		"Oxygen Not Included Together (Server Hold) · 缺氧联机增强版 [Protocol 39]"
+	"description"		"Server Mode & Shared Universe fork of Oxygen Not Included Together (based on upstream by Lyraedan). Protocol 39 · 支持共享宇宙、专用服务器模式、单星独立暂停与热回档、64-Tick 模拟边沿同步及原版 Mono / Moono 跨运行时互通。独立 staticID: ONI_Together_ServerHold。完整说明请复制 docs/release/STEAM_WORKSHOP.md 中的 Steam BBCode 文案粘贴到工坊后台。"
+	"changenote"		"<CHANGE_NOTE>"
+}
