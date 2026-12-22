@@ -59,12 +59,27 @@ namespace ONI_Together.SharedUniverse
 			public HashSet<ulong> PendingClients = new HashSet<ulong>();
 		}
 
-		private const double MaxAckWaitSeconds = 10.0;
+		private const double MaxAckWaitSeconds = 60.0;
 		private static readonly Dictionary<int, PendingHostAckState> _pendingAcksByWorld = new Dictionary<int, PendingHostAckState>();
 
 		// Cached reflection accessors (resolved once, safe on both Moono .NET 10 and Mono).
 		private static readonly AccessTools.FieldRef<SimCellOccupier, bool>? SimCellOccupierCallDestroyRef =
 			TryFieldRef<SimCellOccupier, bool>("callDestroy");
+		private static readonly MethodInfo? ConduitThresholdUpdateMethod =
+			typeof(ConduitThresholdSensor).GetMethod("ConduitUpdate", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(float) }, null);
+		private static readonly MethodInfo? ConduitElementUpdateMethod =
+			typeof(ConduitElementSensor).GetMethod("ConduitUpdate", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(float) }, null);
+		private static readonly MethodInfo? LogicPropagateSignalsMethod =
+			typeof(LogicCircuitManager).GetMethod("PropagateSignals", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null, new[] { typeof(bool) }, null);
+		private static readonly FieldInfo? LogicTempDirtyField = typeof(LogicTemperatureSensor).GetField("dirty", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? LogicTempSamplesField = typeof(LogicTemperatureSensor).GetField("temperatures", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? LogicTempCounterField = typeof(LogicTemperatureSensor).GetField("simUpdateCounter", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? LogicElemSamplesField = typeof(LogicElementSensor).GetField("samples", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? LogicElemIdxField = typeof(LogicElementSensor).GetField("sampleIdx", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? LogicElemDesiredField = typeof(LogicElementSensor).GetField("desiredElementIdx", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? LogicPressSamplesField = typeof(LogicPressureSensor).GetField("samples", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? LogicPressIdxField = typeof(LogicPressureSensor).GetField("sampleIdx", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? GeoTunerSwitchChoreField = typeof(GeoTuner.Instance).GetField("switchGeyserChore", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly MethodInfo? EntombedRemoveItemMethod =
 			typeof(EntombedItemManager).GetMethod("RemoveItem", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly MethodInfo? EntombedPopulateVisualizersMethod =
@@ -274,6 +289,15 @@ namespace ONI_Together.SharedUniverse
 			if (extractedNetId != 0)
 				return IsClientPendingSwapForNetId(clientId, extractedNetId);
 			return false;
+		}
+
+		public static bool IsWorldLockedForSwap(int worldId)
+		{
+			if (worldId < 0)
+				return false;
+			if (IsSwapInProgress && (LiveWorldSwapGuard.SwappingWorldId < 0 || LiveWorldSwapGuard.SwappingWorldId == worldId))
+				return true;
+			return IsWorldWaitingForClientAcks(worldId);
 		}
 
 		public static bool IsWorldWaitingForClientAcks(int worldId)
@@ -1815,14 +1839,15 @@ namespace ONI_Together.SharedUniverse
 			//    client a fresh logic keyframe once it ACKs (OnHostReceivedClientAck).
 			Networking.Synchronization.LogicTickBundleSync.OnWorldLiveSwapped(worldId, rect, isHost);
 
-			// 1. Rebuild utility & conduit networks, then restore W's gas, liquid, and solid conduit contents!
+			// 1. Rebuild utility & conduit networks, restore gas/liquid/solid conduit contents FIRST, then
+			//    flush conduit/world sensors and rebuild logicCircuitSystem LAST so no stale dirty sensor lets
+			//    wrong-temperature liquid (e.g. cold DirtyWater into a LiquidConditioner) slip through on resume tick 0!
 			if (game != null)
 			{
 				game.gasConduitSystem?.ForceRebuildNetworks();
 				game.liquidConduitSystem?.ForceRebuildNetworks();
 				game.solidConduitSystem?.ForceRebuildNetworks();
 				game.electricalConduitSystem?.ForceRebuildNetworks();
-				game.logicCircuitSystem?.ForceRebuildNetworks();
 				game.travelTubeSystem?.ForceRebuildNetworks();
 
 				if (game.gasConduitFlow != null)
@@ -1840,7 +1865,15 @@ namespace ONI_Together.SharedUniverse
 					game.solidConduitFlow.ForceRebuildNetworks();
 					ApplySwappedSolidConduits(game.solidConduitFlow, payload.SolidConduitEntriesForW);
 				}
+
+				// Refresh conduit & world sensors against the newly restored SIMSAVE + ConduitFlow values BEFORE
+				// rebuilding & propagating the logic circuit network.
+				RefreshRestoredSensorsAndLogic(game, rect, worldId, isHost);
 			}
+
+			// Ensure any GeoTuner with a saved FutureGeyser != AssignedGeyser keeps a live switch chore after swap.
+			if (isHost)
+				RefreshGeoTunerSwitchChores(worldId);
 
 			// Re-apply stateless ConduitTemperatureManager freeze for all paused worlds (including W and any other paused worlds).
 			WorldTimelineService.SyncNativeConduitFreezeState();
@@ -1932,6 +1965,158 @@ namespace ONI_Together.SharedUniverse
 			SolidConduitSyncer.OnWorldLiveSwapped(rect, clearClientVisualsInRect: false);
 			EntityReconciler.OnWorldLiveSwapped();
 			StorageReconciler.OnWorldLiveSwapped();
+		}
+
+		private static void RefreshRestoredSensorsAndLogic(Game game, WorldRect rect, int worldId, bool isHost)
+		{
+			if (isHost)
+			{
+				int width = Grid.WidthInCells;
+				int sensorCount = 0;
+
+				void EvalConduitThreshold<T>() where T : ConduitThresholdSensor
+				{
+					if (ConduitThresholdUpdateMethod == null) return;
+					var all = UnityEngine.Object.FindObjectsByType<T>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+					for (int i = 0; i < all.Length; i++)
+					{
+						var s = all[i];
+						if (s == null || s.IsNullOrDestroyed()) continue;
+						int cell = Grid.PosToCell(s.gameObject);
+						if (!rect.ContainsCell(cell, width)) continue;
+						try { ConduitThresholdUpdateMethod.Invoke(s, new object[] { 0f }); sensorCount++; }
+						catch { }
+					}
+				}
+
+				EvalConduitThreshold<ConduitTemperatureSensor>();
+				EvalConduitThreshold<ConduitDiseaseSensor>();
+
+				if (ConduitElementUpdateMethod != null)
+				{
+					var all = UnityEngine.Object.FindObjectsByType<ConduitElementSensor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+					for (int i = 0; i < all.Length; i++)
+					{
+						var s = all[i];
+						if (s == null || s.IsNullOrDestroyed()) continue;
+						int cell = Grid.PosToCell(s.gameObject);
+						if (!rect.ContainsCell(cell, width)) continue;
+						try { ConduitElementUpdateMethod.Invoke(s, new object[] { 0f }); sensorCount++; }
+						catch { }
+					}
+				}
+
+				var tempSensors = UnityEngine.Object.FindObjectsByType<LogicTemperatureSensor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+				for (int i = 0; i < tempSensors.Length; i++)
+				{
+					var s = tempSensors[i];
+					if (s == null || s.IsNullOrDestroyed()) continue;
+					int cell = Grid.PosToCell(s.gameObject);
+					if (!rect.ContainsCell(cell, width) || Grid.Mass[cell] <= 0f) continue;
+					try
+					{
+						if (LogicTempSamplesField?.GetValue(s) is float[] arr)
+						{
+							float temp = Grid.Temperature[cell];
+							for (int k = 0; k < arr.Length; k++) arr[k] = temp;
+						}
+						LogicTempCounterField?.SetValue(s, 8);
+						LogicTempDirtyField?.SetValue(s, false);
+						s.Sim200ms(0f);
+						sensorCount++;
+					}
+					catch { }
+				}
+
+				var elemSensors = UnityEngine.Object.FindObjectsByType<LogicElementSensor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+				for (int i = 0; i < elemSensors.Length; i++)
+				{
+					var s = elemSensors[i];
+					if (s == null || s.IsNullOrDestroyed()) continue;
+					int cell = Grid.PosToCell(s.gameObject);
+					if (!rect.ContainsCell(cell, width)) continue;
+					try
+					{
+						ushort desired = LogicElemDesiredField != null ? (ushort)LogicElemDesiredField.GetValue(s) : ushort.MaxValue;
+						bool match = Grid.ElementIdx[cell] == desired;
+						if (LogicElemSamplesField?.GetValue(s) is bool[] arr)
+						{
+							for (int k = 0; k < arr.Length; k++) arr[k] = match;
+						}
+						LogicElemIdxField?.SetValue(s, 8);
+						s.Sim200ms(0f);
+						sensorCount++;
+					}
+					catch { }
+				}
+
+				var pressSensors = UnityEngine.Object.FindObjectsByType<LogicPressureSensor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+				for (int i = 0; i < pressSensors.Length; i++)
+				{
+					var s = pressSensors[i];
+					if (s == null || s.IsNullOrDestroyed()) continue;
+					int cell = Grid.PosToCell(s.gameObject);
+					if (!rect.ContainsCell(cell, width)) continue;
+					try
+					{
+						float mass = Grid.Element[cell].IsState(s.desiredState) ? Grid.Mass[cell] : 0f;
+						if (LogicPressSamplesField?.GetValue(s) is float[] arr)
+						{
+							for (int k = 0; k < arr.Length; k++) arr[k] = mass;
+						}
+						LogicPressIdxField?.SetValue(s, 8);
+						s.Sim200ms(0f);
+						sensorCount++;
+					}
+					catch { }
+				}
+
+				if (sensorCount > 0)
+					DebugConsole.Log($"[LiveWorldSwap] Refreshed {sensorCount} restored conduit/world logic sensor(s) on w{worldId}.");
+			}
+
+			// Rebuild & propagate logic networks strictly AFTER conduit contents & sensors match the restored save.
+			try
+			{
+				game.logicCircuitSystem?.ForceRebuildNetworks();
+				game.logicCircuitSystem?.Update();
+				if (game.logicCircuitManager != null && LogicPropagateSignalsMethod != null)
+					LogicPropagateSignalsMethod.Invoke(game.logicCircuitManager, new object[] { true });
+			}
+			catch (Exception ex)
+			{
+				DebugConsole.LogWarning($"[LiveWorldSwap] Post-restore logic propagate warning on w{worldId}: {ex.Message}");
+			}
+		}
+
+		private static void RefreshGeoTunerSwitchChores(int worldId)
+		{
+			try
+			{
+				var tuners = global::Components.GeoTuners?.GetItems(worldId);
+				if (tuners == null)
+					return;
+				int restored = 0;
+				for (int i = 0; i < tuners.Count; i++)
+				{
+					var smi = tuners[i];
+					if (smi == null || smi.gameObject == null || smi.gameObject.IsNullOrDestroyed())
+						continue;
+					var future = smi.GetFutureGeyser();
+					var assigned = smi.GetAssignedGeyser();
+					if (future != assigned && GeoTunerSwitchChoreField?.GetValue(smi) == null)
+					{
+						smi.AssignFutureGeyser(future);
+						restored++;
+					}
+				}
+				if (restored > 0)
+					DebugConsole.Log($"[LiveWorldSwap] Restored {restored} missing GeoTuner switch chore(s) on w{worldId}.");
+			}
+			catch (Exception ex)
+			{
+				DebugConsole.LogWarning($"[LiveWorldSwap] RefreshGeoTunerSwitchChores(w{worldId}) warning: {ex.Message}");
+			}
 		}
 
 		private static void ApplySwappedConduitCells(ConduitFlow flow, List<SwappedConduitCell> cells)

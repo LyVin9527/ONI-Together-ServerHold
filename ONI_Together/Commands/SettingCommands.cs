@@ -36,6 +36,7 @@ namespace ONI_Together.Commands
 		private static readonly int QueueToggleable = Shared.Helpers.DeterministicHash.Hash32("QueueToggleable");
 		private static readonly int UprootPlant = Shared.Helpers.DeterministicHash.Hash32("UprootPlant");
 		private static readonly int StorageFilterSet = Shared.Helpers.DeterministicHash.Hash32("StorageFilterSet");
+		private static readonly int GeoTunerGeyser = Shared.Helpers.DeterministicHash.Hash32("GeoTunerGeyser");
 
 		/// <summary>
 		/// Which setting a Setting command changes (PendingCommandTable part): a newer pending change of another setting
@@ -194,6 +195,16 @@ namespace ONI_Together.Commands
 				// Select(null)/Select(selectable) teardown which flickers and wipes the egg picker.
 				if (ONI_Together.Patches.World.SideScreen.ReceptacleSideScreenSync.TryRefreshOpenSideScreen(go))
 					return;
+				// Avoid tearing down and resetting scroll/expansion state on TreeFilterable (Conveyor Loader / Storage Bin)
+				// or GeoTuner side screens on every echoed checkbox/selection update.
+				if (go.GetComponent<TreeFilterable>() != null)
+					return;
+				if (go.GetSMI<GeoTuner.Instance>() != null)
+				{
+					if (DetailsScreen.Instance != null && DetailsScreen.Instance.target == go)
+						go.Trigger(1980521255); // GeoTunerSideScreen RefreshOptions subscription
+					return;
+				}
 				if (go.TryGetComponent<KSelectable>(out var selectable) && SelectTool.Instance != null && SelectTool.Instance.selected == selectable)
 				{
 					SelectTool.Instance.Select(null, true);
@@ -308,6 +319,14 @@ namespace ONI_Together.Commands
 						? packet.SliderIndex
 						: (targets != null ? targets.FindIndex(pair => pair.Key is Component c && c.gameObject == go) : -1);
 					return index >= 0 ? Value(hash, BuildingConfigType.Boolean, toggleable.IsToggleQueued(index) ? 1f : 0f, index) : System.Array.Empty<byte>();
+				}
+				if (hash == GeoTunerGeyser)
+				{
+					var gt = go.GetSMI<GeoTuner.Instance>();
+					if (gt == null)
+						return System.Array.Empty<byte>();
+					var future = gt.GetFutureGeyser();
+					return Value(GeoTunerGeyser, BuildingConfigType.Float, future != null ? Grid.PosToCell(future.gameObject) : -1);
 				}
 				// Pod mail destination / auto-send (send-now has no state to read back).
 				float? mail = ONI_Together.SharedUniverse.PodMailConfigHandler.ReadBack(go, hash);

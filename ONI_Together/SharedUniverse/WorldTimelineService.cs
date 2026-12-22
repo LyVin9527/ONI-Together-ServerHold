@@ -1281,16 +1281,25 @@ namespace ONI_Together.SharedUniverse
 					}
 					bool doPause = op == WorldPauseOpKind.PauseAllMine;
 					int changed = 0;
+					int blockedSwap = 0;
 					for (int i = 0; i < owned.Count; i++)
 					{
+						if (!doPause && LiveWorldSwapService.IsWorldLockedForSwap(owned[i]))
+						{
+							blockedSwap++;
+							continue;
+						}
 						if (ApplySingleWorldPauseHost(model, owned[i], doPause, isHost ? WorldPauseReason.Host : WorldPauseReason.Player, now))
 							changed++;
 					}
 					AfterHostPauseMutation(state, model);
 					if (changed > 0)
 						DebugConsole.Log($"[WorldTimeline] Batch transition op={op} by={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)} changed={changed}/{owned.Count} worlds=[{string.Join(",", owned)}] autoGlobal={_autoGlobalPauseFromAllWorlds}");
-					SendToast(requesterConnId, doPause ? $"已暂停你的全部 {owned.Count} 颗星球。" : $"已恢复你的全部 {owned.Count} 颗星球。");
-					return $"{op} changed={changed}/{owned.Count}";
+					if (blockedSwap > 0)
+						SendToast(requesterConnId, $"有 {blockedSwap} 颗星球正在热回档同步中，完成后再按空格恢复运行。");
+					else
+						SendToast(requesterConnId, doPause ? $"已暂停你的全部 {owned.Count} 颗星球。" : $"已恢复你的全部 {owned.Count} 颗星球。");
+					return $"{op} changed={changed}/{owned.Count} blockedSwap={blockedSwap}";
 				}
 				case WorldPauseOpKind.ToggleWorld:
 				case WorldPauseOpKind.PauseWorld:
@@ -1307,9 +1316,9 @@ namespace ONI_Together.SharedUniverse
 					}
 					bool currentlyPaused = model.IsWorldPaused(resolvedWorld);
 					bool targetPaused = op == WorldPauseOpKind.ToggleWorld ? !currentlyPaused : op == WorldPauseOpKind.PauseWorld;
-					if (!targetPaused && LiveWorldSwapService.IsWorldWaitingForClientAcks(resolvedWorld))
+					if (!targetPaused && LiveWorldSwapService.IsWorldLockedForSwap(resolvedWorld))
 					{
-						SendToast(requesterConnId, "星球热回档正在同步给在线队友，请 1 秒后再按空格恢复。");
+						SendToast(requesterConnId, "星球热回档正在同步完成中，完成后即可按空格恢复运行。");
 						return $"swap syncing w{resolvedWorld}";
 					}
 					var reasonFlag = isHost && !string.Equals(requesterKey, owner, StringComparison.Ordinal)
