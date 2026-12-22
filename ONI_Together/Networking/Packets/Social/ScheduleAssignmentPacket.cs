@@ -61,21 +61,15 @@ namespace ONI_Together.Networking.Packets.Social
 				return;
 			}
 
-			Schedule previousSchedule = schedulable.GetSchedule();
-            Schedule newSchedule = schedules[ScheduleIndex];
-            // Check if already assigned
-            if (newSchedule.IsAssigned(schedulable))
-				return;
-
+			Schedule newSchedule = schedules[ScheduleIndex];
 			IsApplying = true;
 			try
 			{
-                // A duplicant the host just printed may reach a client before ScheduleManager.OnAddDupe gave it a
-                // schedule (null); vanilla's OnAddDupe then keeps the host's assignment.
-                previousSchedule?.Unassign(schedulable); // Unassign from the old schedule
-				newSchedule.Assign(schedulable); // Assign to the new schedule
-
-				DebugConsole.Log($"[ScheduleAssignmentPacket] Assigned {identity.name} to Schedule {ScheduleIndex}");
+				// Remove from EVERY other schedule (and any duplicate entry inside newSchedule) instead of only
+				// schedulable.GetSchedule(), which returns just the first match and strands ghost copies.
+				bool changed = ONI_Together.SharedUniverse.PlayerScheduleState.AssignExclusive(schedulable, newSchedule, broadcast: false);
+				if (changed)
+					DebugConsole.Log($"[ScheduleAssignmentPacket] Assigned {identity.name} to Schedule {ScheduleIndex}");
 			}
 			finally
 			{

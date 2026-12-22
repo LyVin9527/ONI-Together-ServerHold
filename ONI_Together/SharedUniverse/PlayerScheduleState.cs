@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using KSerialization;
 using ONI_Together.DebugTools;
+using ONI_Together.Misc;
 using ONI_Together.Networking;
 using ONI_Together.Networking.Packets.Social;
 using Shared.SharedUniverse;
@@ -104,6 +105,7 @@ namespace ONI_Together.SharedUniverse
 				SetOwnerLocal(list[i], owners[i], refresh: false);
 			_resolved = true;
 			_migrationDue = IsAuthority && migrate && Mode == ScheduleMode.PerPlayer;
+			DeduplicateSchedules();
 			DebugConsole.Log($"[PerPlayer] Schedules: {Mode} ({(IsAuthority ? "host" : "client")}{(_migrationDue ? ", migration due" : string.Empty)}) {Describe()}");
 			return true;
 		}
@@ -380,26 +382,132 @@ namespace ONI_Together.SharedUniverse
 		}
 
 		/// <summary>Moves a duplicant; <paramref name="broadcast"/> false keeps the assignment packet local (peers decide alike).</summary>
-		public bool Move(Schedulable dupe, Schedule to, bool broadcast)
+		public bool Move(Schedulable dupe, Schedule to, bool broadcast) => AssignExclusive(dupe, to, broadcast);
+
+		/// <summary>
+		/// Assigns <paramref name="dupe"/> exclusively to <paramref name="target"/>, removing it from every other schedule
+		/// and clearing any duplicate entries inside <paramref name="target"/>.
+		/// </summary>
+		internal static bool AssignExclusive(Schedulable dupe, Schedule target, bool broadcast)
 		{
-			if (dupe == null || to == null)
+			if (dupe == null || target == null || ScheduleManager.Instance == null)
 				return false;
-			var from = dupe.GetSchedule();
-			if (from == to)
+			var schedules = ScheduleManager.Instance.schedules;
+			if (schedules == null)
 				return false;
+
+			bool removedElsewhere = false;
+			bool alreadyInTarget = false;
 			bool previous = ScheduleAssignmentPacket.IsApplying;
 			if (!broadcast)
 				ScheduleAssignmentPacket.IsApplying = true;
 			try
 			{
-				from?.Unassign(dupe);
-				to.Assign(dupe);
+				for (int s = 0; s < schedules.Count; s++)
+				{
+					var sched = schedules[s];
+					var assigned = sched?.GetAssigned();
+					if (assigned == null)
+						continue;
+					bool changed = false;
+					if (ReferenceEquals(sched, target))
+					{
+						for (int i = assigned.Count - 1; i >= 0; i--)
+						{
+							if (assigned[i] != null && assigned[i].Get() == dupe)
+							{
+								if (!alreadyInTarget)
+									alreadyInTarget = true;
+								else
+								{
+									assigned.RemoveAt(i);
+									changed = true;
+									removedElsewhere = true;
+								}
+							}
+						}
+					}
+					else
+					{
+						for (int i = assigned.Count - 1; i >= 0; i--)
+						{
+							if (assigned[i] != null && assigned[i].Get() == dupe)
+							{
+								assigned.RemoveAt(i);
+								changed = true;
+								removedElsewhere = true;
+							}
+						}
+					}
+					if (changed)
+						sched.Changed();
+				}
+
+				if (!alreadyInTarget)
+				{
+					target.Assign(dupe);
+					return true;
+				}
+				if (removedElsewhere && broadcast && MultiplayerSession.InActiveSession)
+				{
+					int netId = dupe.GetNetId();
+					int idx = target.GetScheduleIndex();
+					if (netId != 0 && idx != -1)
+						PacketSender.SendToAllOtherPeers(new ScheduleAssignmentPacket { NetId = netId, ScheduleIndex = idx });
+				}
+				return removedElsewhere;
 			}
 			finally
 			{
 				ScheduleAssignmentPacket.IsApplying = previous;
 			}
-			return true;
+		}
+
+		/// <summary>One-shot cleanup of dead refs and duplicants appearing in more than one schedule (heals existing saves).</summary>
+		internal static int DeduplicateSchedules()
+		{
+			var list = Schedules;
+			if (list == null || list.Count == 0)
+				return 0;
+
+			var idsBySchedule = new List<IReadOnlyList<int>>(list.Count);
+			for (int s = 0; s < list.Count; s++)
+			{
+				var assigned = list[s]?.GetAssigned();
+				var ids = new List<int>(assigned != null ? assigned.Count : 0);
+				if (assigned != null)
+				{
+					for (int i = 0; i < assigned.Count; i++)
+					{
+						var d = assigned[i]?.Get();
+						ids.Add(d != null && !d.IsNullOrDestroyed() ? d.gameObject.GetInstanceID() : 0);
+					}
+				}
+				idsBySchedule.Add(ids);
+			}
+
+			var removals = ScheduleRules.PlanDeduplication(idsBySchedule);
+			if (removals.Count == 0)
+				return 0;
+
+			var touched = new HashSet<int>();
+			// PlanDeduplication emits removals in descending (ScheduleIndex, EntryIndex) order.
+			for (int r = 0; r < removals.Count; r++)
+			{
+				var (sIdx, eIdx) = removals[r];
+				var assigned = list[sIdx]?.GetAssigned();
+				if (assigned != null && eIdx >= 0 && eIdx < assigned.Count)
+				{
+					assigned.RemoveAt(eIdx);
+					touched.Add(sIdx);
+				}
+			}
+			foreach (int sIdx in touched)
+				list[sIdx]?.Changed();
+
+			ScheduleUi.Refresh();
+			DebugConsole.Log($"[PerPlayer] Deduplicated {removals.Count} stale/duplicate schedule assignment(s) across {touched.Count} schedule(s).");
+			return removals.Count;
 		}
 
 		/// <summary>Vanilla raises onSchedulesChanged only inside ScheduleManager; the screen rebuilds its entries on it.</summary>

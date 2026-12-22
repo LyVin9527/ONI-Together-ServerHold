@@ -211,6 +211,34 @@ namespace Shared.SharedUniverse
 
         /// <summary>A player key, or null for empty/malformed (shared).</summary>
         public static string? Clean(string? key) => PlayerKey.TryNormalize(key, out string? k) ? k : null;
+
+        /// <summary>
+        /// Plans deduplication across schedules (and within each schedule) so every duplicant ID belongs to at most
+        /// one entry. Keeps the highest-index schedule (and last entry within that schedule), matching the player's
+        /// most recent assignment when a ghost copy lingered in an older schedule.
+        /// Returns (ScheduleIndex, EntryIndex) pairs to remove in descending order per schedule.
+        /// </summary>
+        public static List<(int ScheduleIndex, int EntryIndex)> PlanDeduplication(IReadOnlyList<IReadOnlyList<int>> assignedIdsBySchedule)
+        {
+            var removals = new List<(int ScheduleIndex, int EntryIndex)>();
+            if (assignedIdsBySchedule == null)
+                return removals;
+
+            var kept = new HashSet<int>();
+            for (int s = assignedIdsBySchedule.Count - 1; s >= 0; s--)
+            {
+                var list = assignedIdsBySchedule[s];
+                if (list == null)
+                    continue;
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    int id = list[i];
+                    if (id == 0 || !kept.Add(id))
+                        removals.Add((s, i));
+                }
+            }
+            return removals;
+        }
     }
 
     /// <summary>

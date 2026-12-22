@@ -114,4 +114,67 @@ namespace ONI_Together.Patches.World.SideScreen
 			else PacketSender.SendToHost(packet);
 		}
 	}
+
+	/// <summary>
+	/// Prevents TreeFilterableSideScreen (e.g. Conveyor Loader / Storage Bin) from leaking mouse wheel scroll to
+	/// CameraController zoom, and preserves expanded category state + scroll position when remote ResourceSyncer
+	/// discoveries trigger DiscoveredResources.OnDiscover -> SetTarget rebuilds.
+	/// </summary>
+	[HarmonyPatch(typeof(TreeFilterableSideScreen), "OnPrefabInit")]
+	public static class TreeFilterableSideScreen_OnPrefabInit_ConsumeScrollPatch
+	{
+		public static void Postfix(TreeFilterableSideScreen __instance)
+		{
+			if (__instance != null)
+				__instance.ConsumeMouseScroll = true;
+		}
+	}
+
+	[HarmonyPatch(typeof(TreeFilterableSideScreen), "OnDiscover")]
+	public static class TreeFilterableSideScreen_OnDiscover_PreserveStatePatch
+	{
+		private static readonly System.Reflection.MethodInfo RecordExpandedMethod =
+			AccessTools.Method(typeof(TreeFilterableSideScreen), "RecordRowExpandedStatus");
+		private static readonly System.Reflection.MethodInfo RestoreExpandedMethod =
+			AccessTools.Method(typeof(TreeFilterableSideScreen), "RestoreRowExpandedStatus");
+
+		public struct State
+		{
+			public bool Recorded;
+			public UnityEngine.UI.ScrollRect Scroll;
+			public float ScrollPos;
+		}
+
+		public static void Prefix(TreeFilterableSideScreen __instance, out State __state)
+		{
+			__state = default;
+			if (__instance == null || !__instance.gameObject.activeInHierarchy)
+				return;
+			try
+			{
+				RecordExpandedMethod?.Invoke(__instance, null);
+				__state.Recorded = true;
+				var sr = __instance.GetComponentInChildren<UnityEngine.UI.ScrollRect>(includeInactive: true);
+				if (sr != null)
+				{
+					__state.Scroll = sr;
+					__state.ScrollPos = sr.verticalNormalizedPosition;
+				}
+			}
+			catch { }
+		}
+
+		public static void Postfix(TreeFilterableSideScreen __instance, State __state)
+		{
+			if (!__state.Recorded || __instance == null || !__instance.gameObject.activeInHierarchy)
+				return;
+			try
+			{
+				RestoreExpandedMethod?.Invoke(__instance, null);
+				if (__state.Scroll != null)
+					__state.Scroll.verticalNormalizedPosition = __state.ScrollPos;
+			}
+			catch { }
+		}
+	}
 }

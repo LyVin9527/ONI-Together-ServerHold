@@ -108,105 +108,108 @@ namespace ONI_Together.Patches.World
 		}
 
 		/// <summary>
-		/// Never schedule local reconstruction closures on clients; host broadcasts the replacement site
-		/// via <see cref="BuildPacket"/> once <c>BuildingDef.TryPlace</c> succeeds on the next tick.
+		/// Never schedule local reconstruction closures on clients; on the host capture live building metadata
+		/// before <c>Deconstructable.OnCompleteWork</c> destroys the wrapper and broadcast the replacement
+		/// <see cref="BuildPacket"/> on the next game tick once <c>BuildingDef.TryPlace</c> creates the site
+		/// (avoiding fragile compiler-generated <c>&lt;&gt;c__DisplayClass</c> field reflection).
 		/// </summary>
 		[HarmonyPatch(typeof(Reconstructable), nameof(Reconstructable.TryCommenceReconstruct))]
 		internal static class Reconstructable_TryCommenceReconstruct_ClientGuard
 		{
-			static bool Prefix()
+			internal struct PendingInfo
 			{
-				return !MultiplayerSession.InActiveSession || !MultiplayerSession.IsClient;
+				public bool Active;
+				public BuildingDef Def;
+				public int Cell;
+				public Orientation Orientation;
+				public Tag[] Elements;
+				public string FacadeId;
 			}
-		}
 
-		/// <summary>
-		/// <c>Reconstructable.TryCommenceReconstruct</c> schedules a next-frame closure that calls
-		/// <c>BuildingDef.TryPlace</c> directly (bypassing <c>BuildToolPatch</c>). Match the closure
-		/// dynamically by prefix rather than hardcoding lambda index <c>b__0</c>, and broadcast a
-		/// <see cref="BuildPacket"/> from the host once the replacement site is placed.
-		/// </summary>
-		[HarmonyPatch]
-		internal static class Reconstructable_TryCommenceReconstructClosure_Patch
-		{
-			private static FieldInfo _thisField;
-			private static FieldInfo _positionField;
-			private static FieldInfo _orientationField;
-			private static FieldInfo _facadeField;
-
-			static IEnumerable<MethodBase> TargetMethods()
+			static bool Prefix(Reconstructable __instance, out PendingInfo __state)
 			{
-				foreach (var nested in typeof(Reconstructable).GetNestedTypes(BindingFlags.NonPublic))
-				{
-					var thisField = AccessTools.Field(nested, "<>4__this");
-					var posField = AccessTools.Field(nested, "position");
-					if (thisField == null || posField == null)
-						continue;
+				__state = default;
+				if (MultiplayerSession.InActiveSession && MultiplayerSession.IsClient)
+					return false;
 
-					foreach (var m in nested.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly))
+				if (!MultiplayerSession.IsHostInSession || __instance == null || !__instance.ReconstructRequested)
+					return true;
+
+				try
+				{
+					var deconstructable = __instance.GetComponent<Deconstructable>();
+					var building = __instance.GetComponent<Building>();
+					if (deconstructable == null || !deconstructable.allowDeconstruction || building == null || building.Def == null)
+						return true;
+
+					int cell = Grid.PosToCell(building.transform.position);
+					if (!Grid.IsValidCell(cell))
+						return true;
+
+					var tags = __instance.selectedElementsTags;
+					if (tags == null || tags.Length == 0)
+						return true;
+
+					var copyTags = new Tag[tags.Length];
+					System.Array.Copy(tags, copyTags, tags.Length);
+
+					__state = new PendingInfo
 					{
-						var parms = m.GetParameters();
-						if (m.Name.StartsWith("<TryCommenceReconstruct>", System.StringComparison.Ordinal)
-							&& parms.Length == 1
-							&& parms[0].ParameterType == typeof(object))
-						{
-							_thisField = thisField;
-							_positionField = posField;
-							_orientationField = AccessTools.Field(nested, "orientation");
-							_facadeField = AccessTools.Field(nested, "facadeID");
-							yield return m;
-							yield break;
-						}
-					}
+						Active = true,
+						Def = building.Def,
+						Cell = cell,
+						Orientation = building.Orientation,
+						Elements = copyTags,
+						FacadeId = building.GetComponent<BuildingFacade>()?.CurrentFacade ?? "DEFAULT_FACADE",
+					};
 				}
-			}
-
-			static bool Prefix()
-			{
-				return !MultiplayerSession.InActiveSession || !MultiplayerSession.IsClient;
-			}
-
-			static void Postfix(object __instance)
-			{
-				using var _ = Profiler.Scope();
-				if (!MultiplayerSession.IsHostInSession || __instance == null || _thisField == null)
-					return;
-
-				// Note: Deconstructable.OnCompleteWork destroys the old building on the previous tick before
-				// this scheduled closure runs, so Unity's overloaded == null returns true on the destroyed
-				// Reconstructable/Building wrappers even though the managed fields (.building.Def,
-				// .selectedElementsTags) are still valid (just like ONI's closure IL reads them directly).
-				var reconstructable = _thisField.GetValue(__instance) as Reconstructable;
-				if (ReferenceEquals(reconstructable, null)
-					|| ReferenceEquals(reconstructable.building, null)
-					|| ReferenceEquals(reconstructable.building.Def, null))
+				catch (System.Exception ex)
 				{
-					return;
+					DebugConsole.LogWarning($"[ReconstructablePatches] Failed to capture pending reconstruct: {ex.Message}");
 				}
+				return true;
+			}
 
-				var def = reconstructable.building.Def;
-				if (_positionField == null)
-					return;
-				var pos = (Vector3)_positionField.GetValue(__instance);
-				var orientation = _orientationField != null ? (Orientation)_orientationField.GetValue(__instance) : Orientation.Neutral;
-				var facadeId = _facadeField != null ? _facadeField.GetValue(__instance) as string : "DEFAULT_FACADE";
-
-				int cell = Grid.PosToCell(pos);
-				if (!Grid.IsValidCell(cell))
+			static void Postfix(PendingInfo __state)
+			{
+				if (!__state.Active || !MultiplayerSession.IsHostInSession || GameScheduler.Instance == null)
 					return;
 
-				// Only broadcast if BuildingDef.TryPlace actually created the replacement site on this layer.
-				var placedSite = Grid.Objects[cell, (int)def.ObjectLayer];
-				if (placedSite == null || placedSite.GetComponent<Constructable>() == null)
-					return;
+				var info = __state;
+				// FIFO ScheduleNextGameTick runs immediately after Klei's closure scheduled inside TryCommenceReconstruct.
+				GameScheduler.Instance.ScheduleNextGameTick("ReconstructBroadcast", _ =>
+				{
+					if (!MultiplayerSession.IsHostInSession || info.Def == null || !Grid.IsValidCell(info.Cell))
+						return;
 
-				var elements = reconstructable.selectedElementsTags;
-				if (elements == null || elements.Length == 0)
-					return;
+					ObjectLayer siteLayer = info.Def.ObjectLayer;
+					GameObject placedSite = Grid.Objects[info.Cell, (int)siteLayer];
+					if ((placedSite == null || placedSite.GetComponent<Constructable>() == null)
+						&& info.Def.ReplacementLayer != ObjectLayer.NumLayers)
+					{
+						siteLayer = info.Def.ReplacementLayer;
+						placedSite = Grid.Objects[info.Cell, (int)siteLayer];
+					}
+					if ((placedSite == null || placedSite.GetComponent<Constructable>() == null)
+						&& info.Def.TileLayer != ObjectLayer.NumLayers)
+					{
+						siteLayer = info.Def.TileLayer;
+						placedSite = Grid.Objects[info.Cell, (int)siteLayer];
+					}
+					if (placedSite == null || placedSite.GetComponent<Constructable>() == null)
+						return;
 
-				var packet = new BuildPacket(def.PrefabID, cell, orientation, elements, def.ObjectLayer, instantBuild: false, facadeID: facadeId);
-				PacketSender.SendToAllClients(packet);
-				DebugConsole.Log($"[ReconstructablePatches] Host broadcast replacement BuildPacket for {def.PrefabID} at cell {cell}");
+					var packet = new BuildPacket(
+						info.Def.PrefabID,
+						info.Cell,
+						info.Orientation,
+						info.Elements,
+						info.Def.ObjectLayer,
+						instantBuild: false,
+						facadeID: info.FacadeId);
+					PacketSender.SendToAllClients(packet);
+					DebugConsole.Log($"[ReconstructablePatches] Host broadcast replacement BuildPacket for {info.Def.PrefabID} at cell {info.Cell} (layer={siteLayer})");
+				});
 			}
 		}
 	}

@@ -26,6 +26,7 @@ static class PerPlayerTests
         ("saved schedule owners align by index, else by name", AlignSaved),
         ("schedule migration: majority owner keeps it, others get copies", ScheduleMigration),
         ("schedule migration keeps existing owners and ignores unclaimed worlds", ScheduleMigrationKeeps),
+        ("schedule deduplication keeps highest-index schedule and removes intra/cross duplicates", ScheduleDeduplication),
         ("schedule load plan and configured mode", ScheduleLoadPlans),
         ("schedule ownership snapshot round trip", OwnershipSnapshotRoundTrip),
         ("player defaults: priorities, consumables, proximity, auto-disinfect isolation", PlayerDefaultsIsolation),
@@ -417,6 +418,27 @@ static class PerPlayerTests
         False(TableOwnerVisibility.IsWorldVisible(true, KeyA, KeyB));
         False(TableOwnerVisibility.IsMinionVisible(true, KeyA, KeyB));
         True(TableOwnerVisibility.IsMinionVisible(true, KeyA, null), "outer world minion visible");
+    }
+
+    static void ScheduleDeduplication()
+    {
+        // #0 has [101, 102, 103, 103], #1 has [201], #2 has [102, 103, 0], #4 has [103]
+        var schedules = new List<IReadOnlyList<int>>
+        {
+            new[] { 101, 102, 103, 103 },
+            new[] { 201 },
+            new[] { 102, 103, 0 },
+            Array.Empty<int>(),
+            new[] { 103 },
+        };
+        var removals = ScheduleRules.PlanDeduplication(schedules);
+        // Should keep: 101 in #0, 201 in #1, 102 in #2, 103 in #4; remove dead id 0 and every earlier duplicate.
+        True(removals.Contains((2, 2)), "dead id 0 in #2");
+        True(removals.Contains((2, 1)), "older 103 in #2");
+        True(removals.Contains((0, 3)), "dup 103 in #0");
+        True(removals.Contains((0, 2)), "dup 103 in #0");
+        True(removals.Contains((0, 1)), "older 102 in #0");
+        Equal(5, removals.Count);
     }
 
     // ---- helpers ------------------------------------------------------------------------------

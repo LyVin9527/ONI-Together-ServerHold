@@ -958,6 +958,10 @@ namespace ONI_Together.SharedUniverse
 					if (go != null && !go.IsNullOrDestroyed())
 						Util.KDestroyGameObject(go);
 				}
+
+				// Purge destroyed/stale Schedulable refs from all schedules immediately so Phase 5 RestoreSchedulesForWorld
+				// never leaves ghost entries pointing at old pre-swap duplicants.
+				ScrubDestroyedScheduleRefs(primaryToDestroy);
 			}
 			finally
 			{
@@ -2158,6 +2162,42 @@ namespace ONI_Together.SharedUniverse
 			catch (Exception ex) { DebugConsole.LogWarning($"[LiveWorldSwap] Restore SpaceScannerNetworkManager warning: {ex.Message}"); }
 		}
 
+		private static void ScrubDestroyedScheduleRefs(List<GameObject> destroyedObjects)
+		{
+			var schedules = ScheduleManager.Instance?.GetSchedules();
+			if (schedules == null || schedules.Count == 0 || destroyedObjects == null || destroyedObjects.Count == 0)
+				return;
+
+			var doomed = new HashSet<int>();
+			for (int i = 0; i < destroyedObjects.Count; i++)
+			{
+				var go = destroyedObjects[i];
+				if (go != null && go.GetComponent<Schedulable>() != null)
+					doomed.Add(go.GetInstanceID());
+			}
+			if (doomed.Count == 0)
+				return;
+
+			for (int s = 0; s < schedules.Count; s++)
+			{
+				var assigned = schedules[s]?.GetAssigned();
+				if (assigned == null || assigned.Count == 0)
+					continue;
+				bool changed = false;
+				for (int i = assigned.Count - 1; i >= 0; i--)
+				{
+					var d = assigned[i]?.Get();
+					if (d == null || d.IsNullOrDestroyed() || doomed.Contains(d.gameObject.GetInstanceID()))
+					{
+						assigned.RemoveAt(i);
+						changed = true;
+					}
+				}
+				if (changed)
+					schedules[s].Changed();
+			}
+		}
+
 		private static void RestoreSchedulesForWorld(List<SwappedScheduleBinding> bindings)
 		{
 			if (bindings == null || bindings.Count == 0 || ScheduleManager.Instance == null)
@@ -2179,7 +2219,13 @@ namespace ONI_Together.SharedUniverse
 					continue;
 
 				Schedule? target = null;
-				if (!string.IsNullOrEmpty(b.ScheduleName))
+				// Prefer exact index match when the name agrees (multiple schedules often share the default name "新日程表").
+				if (b.ScheduleIndex >= 0 && b.ScheduleIndex < schedules.Count
+					&& (string.IsNullOrEmpty(b.ScheduleName) || string.Equals(schedules[b.ScheduleIndex].name, b.ScheduleName, StringComparison.Ordinal)))
+				{
+					target = schedules[b.ScheduleIndex];
+				}
+				if (target == null && !string.IsNullOrEmpty(b.ScheduleName))
 				{
 					for (int s = 0; s < schedules.Count; s++)
 					{
@@ -2193,8 +2239,8 @@ namespace ONI_Together.SharedUniverse
 				if (target == null && b.ScheduleIndex >= 0 && b.ScheduleIndex < schedules.Count)
 					target = schedules[b.ScheduleIndex];
 
-				if (target != null && !target.IsAssigned(schedulable))
-					target.Assign(schedulable);
+				if (target != null)
+					PlayerScheduleState.AssignExclusive(schedulable, target, broadcast: false);
 			}
 		}
 
