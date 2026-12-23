@@ -16,6 +16,7 @@ namespace ONI_Together.Networking.Synchronization
             foreach (var peer in Peers.Values) peer.Clear();
             Peers.Clear();
             Clock.Reset();
+            RadiationClock.Reset();
             for (int s = 0; s < Gates.Length; s++) Gates[s].Reset();
             Array.Clear(ScanSeq, 0, ScanSeq.Length);
             _hostActive = false;

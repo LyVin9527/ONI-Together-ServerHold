@@ -58,6 +58,8 @@ namespace Shared.Sync
         public byte World;
         /// <summary>Radiation: a zero went out a second time (the age-out repeat); the next age-out forgets the entry.</summary>
         public bool ZeroRepeated;
+        /// <summary>Radiation: this zero came from a non-zero crossing (moving source); retry quickly before the full age-out.</summary>
+        public bool FastZeroRepeat;
     }
 
     /// <summary>A host candidate.</summary>
@@ -102,6 +104,13 @@ namespace Shared.Sync
         public const uint AgeOutScans = 30;
         /// <summary>Scans after which an entry not sent again (out of view) leaves the shadow.</summary>
         public const uint PruneScans = 64;
+        /// <summary>Radiation scans before pruning out-of-view cells (~64 s at 5 Hz active cadence).</summary>
+        public const uint RadiationPruneScans = 320;
+        /// <summary>When a radiation cell drops from &gt;0 to 0, repeat the zero quickly so dropped unreliable packets do not leave trailing ghosts.</summary>
+        public const uint RadiationZeroRetryScans = 5;
+        public const double RadiationIdlePeriodSeconds = 1.0;
+        public const double RadiationActivePeriodSeconds = 0.2;
+        public const double RadiationActiveHoldSeconds = 3.0;
         public const uint PruneEveryScans = 16;
         /// <summary>Cells added around each client viewport.</summary>
         public const int ViewportMargin = 8;
@@ -326,6 +335,12 @@ namespace Shared.Sync
                 priority = d;
                 return ThermalSendReason.Delta;
             }
+            if (hostZero && entry.FastZeroRepeat && !entry.ZeroRepeated
+                && unchecked(scan - entry.SentScan) >= RadiationZeroRetryScans)
+            {
+                priority = AgedPriority + d;
+                return ThermalSendReason.Aged;
+            }
             if (IsAged(entry, scan))
             {
                 if (hostZero && entry.ZeroRepeated)
@@ -371,9 +386,9 @@ namespace Shared.Sync
 
         public int RemoveWorld(byte world, Action<uint>? removed = null) => RemoveWhere((_, e) => e.World == world, removed);
 
-        /// <summary>Entries not sent again for <see cref="ThermalSyncRules.PruneScans"/> scans leave (out of view); a paused world's stay.</summary>
-        public int Prune(uint scan, Func<byte, bool>? keepWorld = null, Action<uint>? removed = null) =>
-            RemoveWhere((_, e) => unchecked(scan - e.SentScan) >= ThermalSyncRules.PruneScans && (keepWorld == null || !keepWorld(e.World)), removed);
+        /// <summary>Entries not sent again for <paramref name="pruneScans"/> scans leave (out of view); a paused world's stay.</summary>
+        public int Prune(uint scan, Func<byte, bool>? keepWorld = null, Action<uint>? removed = null, uint pruneScans = ThermalSyncRules.PruneScans) =>
+            RemoveWhere((_, e) => unchecked(scan - e.SentScan) >= pruneScans && (keepWorld == null || !keepWorld(e.World)), removed);
     }
 
     /// <summary>One bit per grid cell.</summary>
@@ -467,10 +482,10 @@ namespace Shared.Sync
         }
 
         /// <summary>Prunes one stream; a pruned radiation cell is unknown again.</summary>
-        public int Prune(ThermalStream stream, uint scan, Func<byte, bool>? keepWorld = null)
+        public int Prune(ThermalStream stream, uint scan, Func<byte, bool>? keepWorld = null, uint pruneScans = ThermalSyncRules.PruneScans)
         {
-            if (stream != ThermalStream.Radiation) return Of(stream).Prune(scan, keepWorld);
-            return Radiation.Prune(scan, keepWorld, key => RadiationConfirmed.Unset((int)key));
+            if (stream != ThermalStream.Radiation) return Of(stream).Prune(scan, keepWorld, null, pruneScans);
+            return Radiation.Prune(scan, keepWorld, key => RadiationConfirmed.Unset((int)key), pruneScans);
         }
     }
 
@@ -598,6 +613,7 @@ namespace Shared.Sync
                     State = c.State,
                     World = c.World,
                     ZeroRepeated = radiation && c.Value == 0f && c.Reason == ThermalSendReason.Aged,
+                    FastZeroRepeat = radiation && c.Value == 0f && c.Reason == ThermalSendReason.Crossing,
                 });
                 if (radiation) _peer!.RadiationConfirmed.Set((int)c.Key);
                 SentByReason[(int)c.Reason]++;
@@ -943,6 +959,69 @@ namespace Shared.Sync
             if (best >= 0)
                 _next[best] += Period * (Math.Floor((now - _next[best]) / Period) + 1.0);
             return best;
+        }
+    }
+
+    /// <summary>
+    /// Host radiation cadence: idles at <see cref="IdlePeriod"/> (1 Hz) when the field is static and boosts to
+    /// <see cref="ActivePeriod"/> (5 Hz) for <see cref="HoldSeconds"/> whenever a delta or crossing is sent, so
+    /// moving radiation sources do not leave trailing ghosts in the overlay.
+    /// </summary>
+    public sealed class RadiationAdaptiveClock
+    {
+        private double _next;
+        private double _activeUntil;
+        private bool _started;
+
+        public double IdlePeriod { get; }
+        public double ActivePeriod { get; }
+        public double HoldSeconds { get; }
+
+        public RadiationAdaptiveClock(
+            double idlePeriod = ThermalSyncRules.RadiationIdlePeriodSeconds,
+            double activePeriod = ThermalSyncRules.RadiationActivePeriodSeconds,
+            double holdSeconds = ThermalSyncRules.RadiationActiveHoldSeconds)
+        {
+            IdlePeriod = idlePeriod > 0 ? idlePeriod : ThermalSyncRules.RadiationIdlePeriodSeconds;
+            ActivePeriod = activePeriod > 0 && activePeriod <= IdlePeriod ? activePeriod : IdlePeriod;
+            HoldSeconds = holdSeconds >= 0 ? holdSeconds : 0.0;
+        }
+
+        public bool IsActive(double now) => _started && now < _activeUntil;
+
+        public void Reset()
+        {
+            _started = false;
+            _activeUntil = 0.0;
+            _next = 0.0;
+        }
+
+        public void NotifyActivity(double now)
+        {
+            _activeUntil = Math.Max(_activeUntil, now + HoldSeconds);
+            if (!_started)
+            {
+                _started = true;
+                _next = now + ActivePeriod;
+            }
+            else if (_next > now + ActivePeriod)
+            {
+                _next = now + ActivePeriod;
+            }
+        }
+
+        public bool Due(double now)
+        {
+            if (!_started)
+            {
+                _next = now + IdlePeriod * 2.0 / 3.0;
+                _started = true;
+                return false;
+            }
+            if (now < _next) return false;
+            double period = now < _activeUntil ? ActivePeriod : IdlePeriod;
+            _next = now + period;
+            return true;
         }
     }
 

@@ -42,6 +42,7 @@ namespace ONI_Together.Networking.Synchronization
 
         private static readonly Dictionary<ulong, ThermalPeerShadow> Peers = new Dictionary<ulong, ThermalPeerShadow>();
         private static readonly ThermalScanClock Clock = new ThermalScanClock(1.0);
+        private static readonly RadiationAdaptiveClock RadiationClock = new RadiationAdaptiveClock();
         private static readonly ThermalPauseGate[] Gates = { new ThermalPauseGate(), new ThermalPauseGate(), new ThermalPauseGate() };
         private static readonly uint[] ScanSeq = new uint[ThermalSyncRules.StreamCount];
         private static readonly HostCounters[] Host = { new HostCounters(), new HostCounters(), new HostCounters() };
@@ -92,14 +93,24 @@ namespace ONI_Together.Networking.Synchronization
             bool paused = SpeedControlScreen.Instance != null && SpeedControlScreen.Instance.IsPaused;
             for (int s = 0; s < Gates.Length; s++) Gates[s].OnFrame(paused);
             int due = Clock.Due(MonotonicClock.Seconds);
-            if (due < 0) return;
-            if (due == (int)ThermalStream.Radiation && !DlcManager.IsExpansion1Active()) return;
-            if (!Gates[due].Allow(paused))
+            if (due == (int)ThermalStream.Building || due == (int)ThermalStream.Item)
             {
-                Host[due].PausedScans++;
+                if (!Gates[due].Allow(paused))
+                {
+                    Host[due].PausedScans++;
+                    return;
+                }
+                Scan((ThermalStream)due);
                 return;
             }
-            Scan((ThermalStream)due);
+            double now = MonotonicClock.Seconds;
+            if (!DlcManager.IsExpansion1Active() || !RadiationClock.Due(now)) return;
+            if (!Gates[(int)ThermalStream.Radiation].Allow(paused))
+            {
+                Host[(int)ThermalStream.Radiation].PausedScans++;
+                return;
+            }
+            Scan(ThermalStream.Radiation);
         }
 
         private static void StopHost()
@@ -108,6 +119,7 @@ namespace ONI_Together.Networking.Synchronization
             foreach (var peer in Peers.Values) peer.Clear();
             Peers.Clear();
             Clock.Reset();
+            RadiationClock.Reset();
             for (int s = 0; s < Gates.Length; s++) Gates[s].Reset();
             HostResets++;
         }
@@ -167,7 +179,12 @@ namespace ONI_Together.Networking.Synchronization
                         break;
                 }
                 SendSelected(player, stream, seq, counters);
-                if (seq % ThermalSyncRules.PruneEveryScans == 0) peer.Prune(stream, seq, KeepPausedWorld);
+                if (stream == ThermalStream.Radiation
+                    && (Collector.SentByReason[(int)ThermalSendReason.Delta] > 0 || Collector.SentByReason[(int)ThermalSendReason.Crossing] > 0))
+                    RadiationClock.NotifyActivity(MonotonicClock.Seconds);
+                if (seq % ThermalSyncRules.PruneEveryScans == 0)
+                    peer.Prune(stream, seq, KeepPausedWorld,
+                        stream == ThermalStream.Radiation ? ThermalSyncRules.RadiationPruneScans : ThermalSyncRules.PruneScans);
             }
         }
 

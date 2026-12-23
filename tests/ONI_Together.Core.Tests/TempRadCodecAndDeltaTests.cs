@@ -26,6 +26,7 @@ static class TempRadCodecAndDeltaTests
         ("thermal client: an older scan's packet is stale, a restarted host stream is not", StaleScans),
         ("thermal scan: a zoomed-out viewport's radiation is read in a rotating band of rows within the budget", RowWindowRotates),
         ("thermal client: the radiation overlay holds the host values (no native deltas at elapsed 0), drops matching zeros, expires, forgets a rect", RadiationOverlayHolds),
+        ("thermal radiation: adaptive 5 Hz clock when active, fast zero retry after crossing, wider prune window", RadiationFastFollow),
     };
 
     static void Check(bool condition, string what)
@@ -518,5 +519,49 @@ static class TempRadCodecAndDeltaTests
         Check(o.Count == 5000 && o.TryGet(1000 + 4321, out float vb) && vb == 4322f, "growth");
         o.Clear();
         Check(o.Count == 0 && !o.TryGet(1000, out _), "clear");
+    }
+
+    static void RadiationFastFollow()
+    {
+        var radClock = new RadiationAdaptiveClock();
+        Check(!radClock.Due(10.0) && !radClock.Due(10.6) && radClock.Due(10.67), "starts staggered like stream 2");
+        Check(!radClock.Due(11.6) && radClock.Due(11.67), "stays at 1 Hz while idle");
+        radClock.NotifyActivity(11.67);
+        Check(radClock.IsActive(11.7) && !radClock.Due(11.86) && radClock.Due(11.87), "boosts immediately to 5 Hz on activity");
+        Check(!radClock.Due(12.06) && radClock.Due(12.07), "keeps 5 Hz while active");
+        Check(!radClock.IsActive(14.68) && radClock.Due(14.68) && !radClock.Due(15.67) && radClock.Due(15.68), "drops back to 1 Hz after hold expires");
+        radClock.Reset();
+        Check(!radClock.IsActive(15.0) && !radClock.Due(20.0) && radClock.Due(20.67), "reset restores staggered idle start");
+
+        var peer = new ThermalPeerShadow();
+        peer.RadiationConfirmed.EnsureSize(100);
+        var col = new ThermalCollector();
+        col.Begin(peer, ThermalStream.Radiation, 1);
+        col.OfferRadiation(9, 0, 40f);
+        SendAll(col);
+        col.Begin(peer, ThermalStream.Radiation, 2);
+        col.OfferRadiation(9, 0, 0f);
+        Check(col.Selected.Count == 1 && col.Selected[0].Reason == ThermalSendReason.Crossing, "40 -> 0 is a crossing");
+        SendAll(col);
+        Check(peer.Radiation.TryGet(9, out var e) && e.FastZeroRepeat && !e.ZeroRepeated, "crossing zero marks fast retry");
+        for (uint scan = 3; scan < 2 + ThermalSyncRules.RadiationZeroRetryScans; scan++)
+        {
+            col.Begin(peer, ThermalStream.Radiation, scan);
+            col.OfferRadiation(9, 0, 0f);
+            Check(col.Select() == 0, $"scan {scan}: waits for fast retry interval");
+        }
+        col.Begin(peer, ThermalStream.Radiation, 2 + ThermalSyncRules.RadiationZeroRetryScans);
+        col.OfferRadiation(9, 0, 0f);
+        SendAll(col);
+        Check(col.Sent == 1 && peer.Radiation.TryGet(9, out e) && !e.FastZeroRepeat && e.ZeroRepeated, "repeats zero quickly once");
+        col.Begin(peer, ThermalStream.Radiation, 2 + ThermalSyncRules.RadiationZeroRetryScans + ThermalSyncRules.AgeOutScans);
+        col.OfferRadiation(9, 0, 0f);
+        Check(col.Forgotten == 1 && !peer.Radiation.TryGet(9, out _) && peer.RadiationConfirmed.Get(9), "forgets after full age-out");
+
+        peer.RadiationConfirmed.Set(12);
+        peer.Radiation.Set(12, new ThermalShadowEntry { Value = 15f, SentScan = 10, World = 0 });
+        Check(peer.Prune(ThermalStream.Radiation, 75, null, ThermalSyncRules.RadiationPruneScans) == 0, "not pruned at 65 scans");
+        Check(peer.Prune(ThermalStream.Radiation, 330, null, ThermalSyncRules.RadiationPruneScans) == 1 && !peer.RadiationConfirmed.Get(12),
+            "pruned after 320 radiation scans");
     }
 }
