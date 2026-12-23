@@ -865,6 +865,21 @@ namespace Shared.Sync
             return true;
         }
 
+        /// <summary>
+        /// Packet path: if the cell is already overlaid, <paramref name="fieldValue"/> already reflects our own
+        /// override (not the raw native buffer), so refreshing a zero must keep holding it instead of removing it.
+        /// </summary>
+        public bool SetFromPacket(int cell, float value, float fieldValue, double now)
+        {
+            if (_index.TryGetValue(cell, out int i))
+            {
+                _values[i] = value;
+                _seen[i] = now;
+                return true;
+            }
+            return Set(cell, value, fieldValue, now);
+        }
+
         private void RemoveAt(int i)
         {
             _index.Remove(_cells[i]);

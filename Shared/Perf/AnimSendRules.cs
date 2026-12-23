@@ -31,6 +31,16 @@ namespace Shared.Perf
             return speed * playSpeedMultiplier;
         }
 
+        /// <summary>Undo the client's own PlaySpeedMultiplier because KAnimControllerBase.StartQueuedAnim
+        /// multiplies animData.speed by PlaySpeedMultiplier, while PlayAnimPacket already carries the host's
+        /// effective speed (which includes the host's multiplier, e.g. 5x for powered doors).</summary>
+        public static float LocalPlaySpeed(float hostEffectiveSpeed, float localPlaySpeedMultiplier)
+        {
+            if (float.IsNaN(localPlaySpeedMultiplier) || float.IsInfinity(localPlaySpeedMultiplier) || localPlaySpeedMultiplier <= 0f)
+                return hostEffectiveSpeed;
+            return hostEffectiveSpeed / localPlaySpeedMultiplier;
+        }
+
         public static int SpeedKey(float speed) => (int)Math.Round(speed * 100.0);
 
         /// <summary>

@@ -223,6 +223,10 @@ static partial class PerfNetTests
     {
         Check.Equal(1.5f, AnimSendRules.EffectiveSpeed(1f, 1.5f));
         Check.Equal(2f, AnimSendRules.EffectiveSpeed(2f, 0f)); // unset multiplier
+        Check.Equal(1f, AnimSendRules.LocalPlaySpeed(AnimSendRules.EffectiveSpeed(1f, 5f), 5f)); // powered door
+        Check.Equal(1.5f, AnimSendRules.LocalPlaySpeed(AnimSendRules.EffectiveSpeed(1f, 1.5f), 1f)); // dupe TransitionDriver
+        Check.Equal(5f, AnimSendRules.LocalPlaySpeed(5f, 0f)); // unset local multiplier
+        Check.Equal(5f, AnimSendRules.LocalPlaySpeed(5f, float.NaN));
         Check.Equal(150, AnimSendRules.SpeedKey(1.5f));
         Check.Equal(0.6f, AnimSendRules.RewindThreshold(0.6f, 1f));
         Check.Equal(0.6f, AnimSendRules.RewindThreshold(0.6f, 0f));   // paused

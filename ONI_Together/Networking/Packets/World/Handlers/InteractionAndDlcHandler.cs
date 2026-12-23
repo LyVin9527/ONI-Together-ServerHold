@@ -635,7 +635,9 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 		{
 			// MorbRoverMaker, CryoTank, and SetLocker drop physical objects or trigger host-authoritative
 			// chores/unlocks via DropContents; run on host only so clients receive replicated entities/state.
-			if (!MultiplayerSession.IsHost && (ctrl is MorbRoverMaker.Instance || ctrl is CryoTank || ctrl is SetLocker))
+			// FossilBits broadcasts an absolute FossilBitsMarked update from its postfix, so replaying the
+			// generic toggle on clients would flip MarkedForDig right back off.
+			if (!MultiplayerSession.IsHost && (ctrl is MorbRoverMaker.Instance || ctrl is CryoTank || ctrl is SetLocker || ctrl is FossilBits))
 				return;
 			ctrl.OnSidescreenButtonPressed();
 		}

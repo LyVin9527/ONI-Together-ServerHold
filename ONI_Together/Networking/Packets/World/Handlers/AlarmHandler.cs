@@ -39,9 +39,9 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 			// Name (both old and new hash)
 			if (hash == Shared.Helpers.DeterministicHash.Hash32("AlarmName") || hash == Shared.Helpers.DeterministicHash.Hash32("AlarmNotificationName"))
 			{
-				if (packet.ConfigType == BuildingConfigType.String && !string.IsNullOrEmpty(packet.StringValue))
+				if (packet.ConfigType == BuildingConfigType.String)
 				{
-					alarm.notificationName = packet.StringValue;
+					alarm.notificationName = packet.StringValue ?? string.Empty;
 					alarm.UpdateNotification(true);
 					//DebugConsole.Log($"[AlarmHandler] Set notificationName='{packet.StringValue}' on {go.name}");
 					return true;

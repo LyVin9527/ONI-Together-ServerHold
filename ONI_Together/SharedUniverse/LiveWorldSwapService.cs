@@ -91,6 +91,8 @@ namespace ONI_Together.SharedUniverse
 			typeof(FallingWater).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly FieldInfo? StandardWorkerPasserbyReactableField =
 			typeof(StandardWorker).GetField("passerbyReactable", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? RepairableStorageProxyField =
+			typeof(Repairable).GetField("storageProxy", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
 		private static bool _membersChecked;
 
@@ -128,6 +130,7 @@ namespace ONI_Together.SharedUniverse
 			Need(UnstableGroundSpawnOldMethod, "UnstableGroundManager.SpawnOld");
 			Need(FallingWaterInstanceField, "FallingWater._instance");
 			Need(StandardWorkerPasserbyReactableField, "StandardWorker.passerbyReactable");
+			Need(RepairableStorageProxyField, "Repairable.storageProxy");
 			if (missing.Count > 0)
 				DebugConsole.LogError($"[LiveWorldSwap] This game build lacks {missing.Count} member(s) the live rollback uses ({string.Join(", ", missing)}); the parts that need them are skipped.");
 		}
@@ -1513,6 +1516,18 @@ namespace ONI_Together.SharedUniverse
 					}
 				}
 
+				if (cur.TryGetComponent<Repairable>(out var rep) && rep != null)
+				{
+					var proxy = RepairableStorageProxyField?.GetValue(rep) as Storage;
+					if (proxy != null && proxy.gameObject != null && !proxy.gameObject.IsNullOrDestroyed()
+						&& !IsProtectedSingletonOrStarmap(proxy.gameObject, protectedPrefabIds)
+						&& seenIds.Add(proxy.gameObject.GetInstanceID()))
+					{
+						result.Add(proxy.gameObject);
+						queue.Enqueue(proxy.gameObject);
+					}
+				}
+
 				if (cur.TryGetComponent<Equipment>(out var equip) && equip != null && equip.Slots != null)
 				{
 					for (int s = 0; s < equip.Slots.Count; s++)
@@ -1753,6 +1768,7 @@ namespace ONI_Together.SharedUniverse
 			int maxY = Math.Min(Grid.HeightInCells, rect.MaxYExclusive);
 			int numLayers = (int)ObjectLayer.NumLayers;
 			var solidDestroyEvent = CellEventLogger.Instance != null ? CellEventLogger.Instance.SimCellOccupierDestroy : default;
+			var game = Game.Instance;
 
 			for (int y = minY; y < maxY; y++)
 			{
@@ -1779,6 +1795,7 @@ namespace ONI_Together.SharedUniverse
 					Grid.Reserved[cell] = false;
 					if (Grid.HasAccessDoor[cell])
 						Grid.UnregisterRestriction(cell);
+					game?.RemoveSolidChangedFilter(cell);
 					Grid.SetSolid(cell, false, solidDestroyEvent);
 
 					for (int layer = 0; layer < numLayers; layer++)
@@ -2020,8 +2037,11 @@ namespace ONI_Together.SharedUniverse
 							float dmg = BitConverter.ToSingle(dmgRect, localIdx * 4);
 							if (float.IsNaN(dmg) || float.IsInfinity(dmg) || dmg < 0f)
 								dmg = 0f;
+							else if (dmg >= 1f)
+								dmg = 0.9999f;
+							// RestoreDamageToValue only decreases damage; live rollback must also restore higher historical damage.
 							if (Mathf.Abs(Grid.Damage[cell] - dmg) > 0.0001f)
-								worldDamage.RestoreDamageToValue(cell, dmg);
+								Grid.Damage[cell] = dmg;
 						}
 					}
 				}
@@ -2693,6 +2713,7 @@ namespace ONI_Together.SharedUniverse
 						byte disIdx = (f.DiseaseCount > 0 && f.DiseaseHash != 0 && f.DiseaseHash != -1 && diseases != null)
 							? diseases.GetIndex(f.DiseaseHash)
 							: byte.MaxValue;
+						int before = fw.physics != null ? fw.physics.Count : -1;
 						fw.AddParticle(
 							new Vector2(f.PosX, f.PosY),
 							elemIdx,
@@ -2704,6 +2725,30 @@ namespace ONI_Together.SharedUniverse
 							skip_decor: true,
 							debug_track: false,
 							disable_randomness: true);
+						if (before >= 0 && fw.physics != null && fw.physics.Count > before)
+						{
+							float vx = (float.IsNaN(f.VelX) || float.IsInfinity(f.VelX)) ? 0f : f.VelX;
+							float vy = (float.IsNaN(f.VelY) || float.IsInfinity(f.VelY)) ? 0f : f.VelY;
+							var vel = new Vector2(vx, vy);
+							int added = fw.physics.Count - before;
+							bool canPinPos = false;
+							var savedPos = new Vector2(f.PosX, f.PosY);
+							if (added == 1 && !float.IsNaN(f.PosX) && !float.IsInfinity(f.PosX) && !float.IsNaN(f.PosY) && !float.IsInfinity(f.PosY))
+							{
+								int pinCell = Grid.PosToCell(savedPos);
+								canPinPos = Grid.IsValidCell(pinCell)
+									&& (Grid.Element[pinCell].state & Element.State.Solid) != Element.State.Solid
+									&& (Grid.Properties[pinCell] & 2) == 0;
+							}
+							for (int p = before; p < fw.physics.Count; p++)
+							{
+								var ph = fw.physics[p];
+								if (canPinPos)
+									ph.position = savedPos;
+								ph.velocity = vel;
+								fw.physics[p] = ph;
+							}
+						}
 					}
 				}
 			}
@@ -2778,22 +2823,29 @@ namespace ONI_Together.SharedUniverse
 			try
 			{
 				var ssnm = Game.Instance?.spaceScannerNetworkManager;
-				if (ssnm != null && payload.SpaceScannerForW != null && payload.SpaceScannerForW.Length > 0)
+				if (ssnm != null)
 				{
-					bool prevSplicing = SingleWorldRollbackService.IsSplicingSave;
-					SingleWorldRollbackService.IsSplicingSave = true;
-					try
+					if (payload.SpaceScannerForW != null && payload.SpaceScannerForW.Length > 0)
 					{
-						var temp = (SpaceScannerNetworkManager)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(SpaceScannerNetworkManager));
-						Deserializer.DeserializeTypeless(typeof(SpaceScannerNetworkManager), temp, new FastReader(payload.SpaceScannerForW));
-						if (temp.worldIdToDataMap != null && temp.worldIdToDataMap.TryGetValue(payload.WorldId, out var data))
-							ssnm.worldIdToDataMap[payload.WorldId] = data;
-						else
-							ssnm.worldIdToDataMap?.Remove(payload.WorldId);
+						bool prevSplicing = SingleWorldRollbackService.IsSplicingSave;
+						SingleWorldRollbackService.IsSplicingSave = true;
+						try
+						{
+							var temp = (SpaceScannerNetworkManager)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(SpaceScannerNetworkManager));
+							Deserializer.DeserializeTypeless(typeof(SpaceScannerNetworkManager), temp, new FastReader(payload.SpaceScannerForW));
+							if (temp.worldIdToDataMap != null && temp.worldIdToDataMap.TryGetValue(payload.WorldId, out var data))
+								ssnm.worldIdToDataMap[payload.WorldId] = data;
+							else
+								ssnm.worldIdToDataMap?.Remove(payload.WorldId);
+						}
+						finally
+						{
+							SingleWorldRollbackService.IsSplicingSave = prevSplicing;
+						}
 					}
-					finally
+					else
 					{
-						SingleWorldRollbackService.IsSplicingSave = prevSplicing;
+						ssnm.worldIdToDataMap?.Remove(payload.WorldId);
 					}
 				}
 			}

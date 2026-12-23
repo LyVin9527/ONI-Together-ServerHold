@@ -505,6 +505,10 @@ static class TempRadCodecAndDeltaTests
         // A refresh updates in place; a zero once the native field agrees drops the cell.
         Check(o.Set(10, 118f, 125f, 2.0) && o.TryGet(10, out v10) && v10 == 118f && o.Count == 2, "refresh in place");
         Check(o.Set(11, 0f, 0f, 2.0) && !o.TryGet(11, out _) && o.Count == 1, "the zero is dropped once the field holds it");
+        // Fast zero retry reads the already-overridden 0 back from Grid.radiation; SetFromPacket keeps holding it.
+        Check(o.SetFromPacket(13, 0f, 37f, 2.0) && o.TryGet(13, out float v13) && v13 == 0f, "packet zero over stale native is held");
+        Check(o.SetFromPacket(13, 0f, 0f, 2.5) && o.TryGet(13, out v13) && v13 == 0f, "packet zero retry keeps holding override");
+        Check(o.ForgetWhere(c => c == 13) == 1 && !o.TryGet(13, out _), "cleanup cell 13");
         // Iteration covers exactly the held cells (what OnNativeFrame writes after every StepTheSim).
         o.Set(20, 5f, 0f, 3.0); o.Set(21, 6f, 0f, 3.0); o.Set(22, 7f, 0f, 3.0);
         var seen = new HashSet<int>();

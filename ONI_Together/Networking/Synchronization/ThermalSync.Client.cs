@@ -39,6 +39,8 @@ namespace ONI_Together.Networking.Synchronization
         private static readonly List<int> RotScratch = new List<int>();
         /// <summary>The host's radiation values this client holds; written into Grid.radiation (see <see cref="RadiationOverlay"/>).</summary>
         private static readonly RadiationOverlay Overlay = new RadiationOverlay();
+        private static readonly Dictionary<int, uint> RadiationCellSeq = new Dictionary<int, uint>();
+        private static readonly List<int> RadiationSeqScratch = new List<int>();
         public static long OverlayFrames, OverlayCellWrites;
         private static readonly uint[] ClientLastSeq = new uint[ThermalSyncRules.StreamCount];
         private static readonly bool[] ClientHasSeq = new bool[ThermalSyncRules.StreamCount];
@@ -58,13 +60,16 @@ namespace ONI_Together.Networking.Synchronization
                 c.Ignored++;
                 return;
             }
-            if (ThermalSyncRules.IsStaleScan(ClientHasSeq[s], ClientLastSeq[s], packet.ScanSeq))
+            if (packet.Stream != ThermalStream.Radiation)
             {
-                c.Stale++;
-                return;
+                if (ThermalSyncRules.IsStaleScan(ClientHasSeq[s], ClientLastSeq[s], packet.ScanSeq))
+                {
+                    c.Stale++;
+                    return;
+                }
+                ClientHasSeq[s] = true;
+                ClientLastSeq[s] = packet.ScanSeq;
             }
-            ClientHasSeq[s] = true;
-            ClientLastSeq[s] = packet.ScanSeq;
             _clientActive = true;
             try
             {
@@ -74,7 +79,7 @@ namespace ONI_Together.Networking.Synchronization
                     {
                         case ThermalStream.Building: ApplyBuildings(packet.Records, c); break;
                         case ThermalStream.Item: ApplyItems(packet.Records, c); break;
-                        default: ApplyRadiation(packet.Records, c); break;
+                        default: ApplyRadiation(packet.Records, packet.ScanSeq, c); break;
                     }
                 }
             }
@@ -185,13 +190,15 @@ namespace ONI_Together.Networking.Synchronization
         /// overlay is written again after every StepTheSim (<see cref="OnNativeFrame"/>). Not ModifyRadiationOnCell: at elapsed
         /// 0 the native field never takes those deltas (188, 2026-12-19), they would only wait for the next real step.
         /// </summary>
-        private static unsafe void ApplyRadiation(List<ThermalRecord> records, ClientCounters c)
+        private static unsafe void ApplyRadiation(List<ThermalRecord> records, uint scanSeq, ClientCounters c)
         {
             if (Grid.radiation == null || !DlcManager.IsExpansion1Active())
             {
                 c.Ignored++;
                 return;
             }
+            if (RadiationCellSeq.Count > RadiationOverlay.MaxCells * 2)
+                RadiationCellSeq.Clear();
             float* field = Grid.radiation;
             double now = _clientRunSeconds;
             for (int i = 0; i < records.Count; i++)
@@ -212,8 +219,14 @@ namespace ONI_Together.Networking.Synchronization
                         c.SwapHeld++;
                         continue;
                     }
+                    if (RadiationCellSeq.TryGetValue(cell, out uint prevSeq) && ThermalSyncRules.IsStaleScan(true, prevSeq, scanSeq))
+                    {
+                        c.Stale++;
+                        continue;
+                    }
+                    RadiationCellSeq[cell] = scanSeq;
                     float current = field[cell];
-                    if (!Overlay.Set(cell, target, current, now))
+                    if (!Overlay.SetFromPacket(cell, target, current, now))
                     {
                         c.Invalid++; // overlay full
                         continue;
@@ -273,6 +286,7 @@ namespace ONI_Together.Networking.Synchronization
         {
             RotStates.Clear();
             Overlay.Clear();
+            RadiationCellSeq.Clear();
             Array.Clear(ClientHasSeq, 0, ClientHasSeq.Length);
             _clientActive = false;
         }

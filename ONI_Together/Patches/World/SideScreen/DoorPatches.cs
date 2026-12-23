@@ -28,7 +28,8 @@ namespace ONI_Together.Patches.World.SideScreen
 			using var _ = Profiler.Scope();
 
 			if (BuildingConfigPacket.IsApplyingPacket) return;
-			SideScreenSyncHelper.SyncDoorState(__instance.gameObject, nextState);
+			// QueueStateChange toggles back to controlState when nextState == requestedState; send the resulting intent.
+			SideScreenSyncHelper.SyncDoorState(__instance.gameObject, __instance.RequestedState);
 		}
 		public static void ExecutePatch()
 		{

@@ -171,10 +171,11 @@ public class PlayAnimPacket : IPacket
 			KAnimControllerBase_Patches.AllowAnims();
 			try
 			{
+				float localSpeed = Shared.Perf.AnimSendRules.LocalPlaySpeed(Speed, kbac.PlaySpeedMultiplier);
 				if (IsQueue)
-					kbac.Queue(AnimHashes[0], Mode, Speed, TimeOffset);
+					kbac.Queue(AnimHashes[0], Mode, localSpeed, TimeOffset);
 				else
-					kbac.Play(AnimHashes[0], Mode, Speed, TimeOffset);
+					kbac.Play(AnimHashes[0], Mode, localSpeed, TimeOffset);
 			}
 			finally
 			{

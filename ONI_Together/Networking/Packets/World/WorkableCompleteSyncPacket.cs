@@ -316,16 +316,7 @@ namespace ONI_Together.Networking.Packets.World
 					if (go.TryGetComponent<Valve>(out var valve) && valve != null)
 					{
 						valve.desiredFlow = FloatVal;
-						if (valve.valveBase != null)
-						{
-							valve.valveBase.CurrentFlow = FloatVal;
-							valve.valveBase.UpdateAnim();
-						}
-						if (valve.chore != null)
-						{
-							valve.chore.Cancel("SyncedValveFlow");
-							valve.chore = null;
-						}
+						valve.UpdateFlow();
 						valve.ShowProgressBar(false);
 					}
 					break;
@@ -375,8 +366,8 @@ namespace ONI_Together.Networking.Packets.World
 					if (go.TryGetComponent<Repairable>(out var repairable) && repairable != null)
 					{
 						repairable.ShowProgressBar(false);
-						if (go.TryGetComponent<Operational>(out var op) && op != null && op.Flags != null)
-							op.Flags[Repairable.repairedFlag] = true;
+						if (go.TryGetComponent<Operational>(out var op) && op != null)
+							op.SetFlag(Repairable.repairedFlag, true);
 						var smi = go.GetSMI<Repairable.SMInstance>();
 						if (smi != null && smi.sm != null && !smi.IsInsideState(smi.sm.repaired))
 							smi.GoTo(smi.sm.repaired);
@@ -422,7 +413,9 @@ namespace ONI_Together.Networking.Packets.World
 					if (go.TryGetComponent<FossilBits>(out var fbMark) && fbMark != null)
 					{
 						fbMark.MarkedForDig = Flag;
-						fbMark.SetEntombStatusItemVisibility(false);
+						fbMark.SetShouldShowSkillPerkStatusItem(Flag);
+						fbMark.SetEntombStatusItemVisibility(Flag);
+						fbMark.UpdateStatusItem();
 						Game.Instance?.userMenu?.Refresh(go);
 					}
 					break;
@@ -510,9 +503,12 @@ namespace ONI_Together.Networking.Packets.World
 						var bicSmi = go.GetSMI<BuildingInternalConstructor.Instance>();
 						if (bicSmi != null && bicSmi.sm != null)
 						{
-							bicSmi.sm.constructionRequested.Set(false, bicSmi);
 							bicSmi.constructionElapsed = 0f;
-							bicSmi.GoTo(bicSmi.sm.inoperational);
+							var op = go.GetComponent<Operational>();
+							if (op != null && op.IsOperational)
+								bicSmi.GoTo(bicSmi.sm.operational.constructionSatisfied);
+							else
+								bicSmi.GoTo(bicSmi.sm.inoperational);
 						}
 					}
 					break;
@@ -587,6 +583,9 @@ namespace ONI_Together.Networking.Packets.World
 						trap.WorkInPstAnimation = Flag;
 						trap.ShowProgressBar(false);
 					}
+					var trapSmi = go.GetSMI<ReusableTrap.Instance>();
+					if (trapSmi != null && trapSmi.sm != null && trapSmi.IsInsideState(trapSmi.sm.operational.unarmed))
+						trapSmi.GoTo(trapSmi.sm.operational.armed);
 					break;
 
 				case WorkableCompleteKind.StorageTileSwitchItem:
@@ -594,6 +593,17 @@ namespace ONI_Together.Networking.Packets.World
 					{
 						stw.LastCellWorkerUsed = IntVal;
 						stw.ShowProgressBar(false);
+					}
+					var stSmi = go.GetSMI<StorageTile.Instance>();
+					if (stSmi != null && stSmi.sm != null)
+					{
+						stSmi.ApplySettings();
+						if (stSmi.TargetTag != StorageTile.INVALID_TAG)
+							stSmi.treeFilterable?.AddTagToFilter(stSmi.TargetTag);
+						if (stSmi.HasAnyDesiredContents || stSmi.TargetTag == StorageTile.INVALID_TAG)
+							stSmi.GoTo(stSmi.sm.idle);
+						else
+							stSmi.GoTo(stSmi.sm.awaitingDelivery);
 					}
 					break;
 

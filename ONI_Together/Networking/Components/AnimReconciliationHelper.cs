@@ -53,7 +53,8 @@ namespace ONI_Together.Networking.Components
 					KAnimControllerBase_Patches.AllowAnims();
 					try
 					{
-						kbac.Play(animHash, playMode, animSpeed, 0f);
+						float localSpeed = Shared.Perf.AnimSendRules.LocalPlaySpeed(animSpeed, kbac.PlaySpeedMultiplier);
+						kbac.Play(animHash, playMode, localSpeed, 0f);
 					}
 					finally
 					{

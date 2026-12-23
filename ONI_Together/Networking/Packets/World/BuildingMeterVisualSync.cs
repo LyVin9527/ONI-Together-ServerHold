@@ -85,7 +85,10 @@ namespace ONI_Together.Networking.Packets.World
 					{
 						var smi = go.GetSMI<MercuryLight.Instance>();
 						if (smi != null)
+						{
+							smi.sm?.HasEnoughFuel?.Set(Flag, smi);
 							smi.SetChargeLevel(BuildingVisualDeltaPolicy.Clamp01(Value));
+						}
 						break;
 					}
 					case BuildingVisualStateKind.SapTreeStoredSap:

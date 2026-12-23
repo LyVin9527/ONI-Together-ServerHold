@@ -47,6 +47,8 @@ namespace ONI_Together.Networking.OxySync.Components
             _storage.UpdateLogicPorts();
             gameObject.GetSMI<HEPBattery.Instance>()?.UpdateMeter();
             RefreshSpawnerVisuals(oldValue, newValue);
+            if (oldValue > 0f && newValue <= 0f)
+                gameObject.Trigger((int)GameHashes.OnParticleStorageEmpty, gameObject);
             gameObject.Trigger((int)GameHashes.OnParticleStorageChanged, gameObject);
         }
 

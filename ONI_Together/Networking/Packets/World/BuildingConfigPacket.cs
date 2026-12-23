@@ -39,6 +39,7 @@ namespace ONI_Together.Networking.Packets.World
 		internal static readonly int CancelUprootPlantHash = Shared.Helpers.DeterministicHash.Hash32("CancelUprootPlant");
 		internal static readonly int EmptyConduitHash = Shared.Helpers.DeterministicHash.Hash32(AuthoritativeStateHandler.EmptyConduitKey);
 		internal static readonly int EmptySolidConduitHash = Shared.Helpers.DeterministicHash.Hash32(AuthoritativeStateHandler.EmptySolidConduitKey);
+		internal static readonly int BuildingHitPointsHash = Shared.Helpers.DeterministicHash.Hash32(AuthoritativeStateHandler.HitPointsKey);
 		internal static readonly ObjectLayer[] CellFallbackLayers = new[]
 		{
 			ObjectLayer.Building,
@@ -255,6 +256,12 @@ namespace ONI_Together.Networking.Packets.World
 					return;
 				if (NetId != 0 && TryApplyCellFallback(UtilityFallbackLayers, requireExactNetId: true))
 					return;
+				// Never let an unresolved BuildingHP packet fall through to an unrelated building sharing the cell.
+				if (ConfigHash == BuildingHitPointsHash && NetId != 0)
+				{
+					DebugConsole.LogWarning($"[BuildingConfigPacket] Skipping non-exact fallback for BuildingHitPoints NetId {NetId} at Cell {Cell}");
+					return;
+				}
 				if (TryApplyCellFallback(CellFallbackLayers, requireExactNetId: false))
 					return;
 				if (TryApplyCellFallback(UtilityFallbackLayers, requireExactNetId: false))

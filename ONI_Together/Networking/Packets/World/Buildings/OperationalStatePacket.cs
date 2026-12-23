@@ -96,9 +96,14 @@ namespace ONI_Together.Networking.Packets.World.Buildings
 
 				if (op != null && !op.IsNullOrDestroyed())
 				{
+					bool poweredChanged = false;
 					bool hasPowerConsumer = op.Flags != null && (op.Flags.ContainsKey(EnergyConsumer.PoweredFlag) || entity.GetComponent<EnergyConsumer>() != null);
 					if (OperationalStateModel.ShouldWritePoweredFlag(hasPowerConsumer))
+					{
+						bool hadPowered = op.Flags != null && op.Flags.TryGetValue(EnergyConsumer.PoweredFlag, out var prevPowered) && prevPowered;
 						op.Flags[EnergyConsumer.PoweredFlag] = IsPowered;
+						poweredChanged = !hadState || hadPowered != IsPowered;
+					}
 					op.IsFunctional = IsFunctional;
 					op.IsOperational = IsOperational;
 					op.IsActive = IsActive;
@@ -110,6 +115,9 @@ namespace ONI_Together.Networking.Packets.World.Buildings
 						else
 							kpid.RemoveTag(GameTags.Operational);
 					}
+
+					if (poweredChanged)
+						op.Trigger((int)GameHashes.OperationalFlagChanged, EnergyConsumer.PoweredFlag);
 
 					if (diff.FunctionalChanged)
 						op.Trigger((int)GameHashes.FunctionalChanged, BoxedBools.Box(IsFunctional));

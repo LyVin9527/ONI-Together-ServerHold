@@ -36,7 +36,19 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 				var hp = go.GetComponent<BuildingHP>();
 				if (hp == null)
 					return false;
-				hp.SetHitPoints(Mathf.Clamp(Mathf.RoundToInt(packet.Value), 0, hp.MaxHitPoints));
+				int oldHp = hp.HitPoints;
+				int maxHp = hp.MaxHitPoints;
+				int newHp = Shared.Sync.BuildingHpSyncRules.ClampHitPoints(packet.Value, maxHp, oldHp);
+				var smi = hp.GetSMI<BuildingHP.SMInstance>();
+				bool inHealthyPerfect = smi == null || !smi.IsRunning() || smi.IsInsideState(smi.sm.healthy.perfect);
+				hp.SetHitPoints(newHp);
+				var events = Shared.Sync.BuildingHpSyncRules.GetEvents(oldHp, newHp, maxHp, inHealthyPerfect);
+				if ((events & Shared.Sync.BuildingHpSyncEvents.ReceivedDamage) != 0)
+					hp.Trigger((int)GameHashes.BuildingReceivedDamage, hp);
+				if ((events & Shared.Sync.BuildingHpSyncEvents.PartiallyRepaired) != 0)
+					hp.Trigger((int)GameHashes.BuildingPartiallyRepaired, hp);
+				if ((events & Shared.Sync.BuildingHpSyncEvents.FullyRepaired) != 0)
+					hp.Trigger((int)GameHashes.BuildingFullyRepaired, hp);
 				return true;
 			}
 

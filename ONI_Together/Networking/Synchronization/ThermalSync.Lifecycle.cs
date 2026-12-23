@@ -46,6 +46,11 @@ namespace ONI_Together.Networking.Synchronization
                     return;
                 }
                 int pending = Overlay.ForgetWhere(cell => rect.ContainsCell(cell, width));
+                RadiationSeqScratch.Clear();
+                foreach (var cell in RadiationCellSeq.Keys)
+                    if (rect.ContainsCell(cell, width)) RadiationSeqScratch.Add(cell);
+                for (int i = 0; i < RadiationSeqScratch.Count; i++) RadiationCellSeq.Remove(RadiationSeqScratch[i]);
+                RadiationSeqScratch.Clear();
                 RotScratch.Clear();
                 foreach (var kv in RotStates)
                 {
