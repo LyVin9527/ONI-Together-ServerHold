@@ -296,7 +296,7 @@ namespace ONI_Together.Networking.Synchronization
                     return;
                 }
                 s.Tracker.TryDequeue(out var repair);
-                if (!_map.Contains(repair.Chunk, repair.World)
+                if (!_map.Covers(repair.Chunk, repair.World)
                     || (LiveWorldSwapService.HasAnyPendingClientAcks
                         && LiveWorldSwapService.IsClientPendingSwapForWorld(client.Player.PlayerId, repair.World)))
                 {

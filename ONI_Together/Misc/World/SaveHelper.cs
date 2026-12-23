@@ -540,10 +540,17 @@ public static class SaveHelper
 		string tempPath = Path.Combine(Path.GetTempPath(), $"oni_isolated_snap_{Guid.NewGuid():N}.sav");
 		try
 		{
-			SaveLoader.Instance.Save(tempPath, isAutoSave: false, updateSavePointer: false);
+			// SaveLoader catches disk errors and returns the active path, possibly leaving a partial temp file.
+			string written = SaveLoader.Instance.Save(tempPath, isAutoSave: false, updateSavePointer: false);
+			ONI_Together.ServerMode.MoonoDedicatedBridge.WaitAllBackgroundSaves();
+			if (!string.Equals(written, tempPath, StringComparison.Ordinal))
+				throw new IOException("The isolated join snapshot could not be written.");
+			byte[] data = File.ReadAllBytes(tempPath);
+			if (!Shared.SharedUniverse.SaveFileVerifier.VerifySaveBytes(data, out string damage))
+				throw new IOException($"The isolated join snapshot is damaged: {damage}");
 			ONI_Together.Networking.Synchronization.CellDeltaSyncer.OnTransferSaveTaken(forPlayer, playerKey);
 			onSerialized?.Invoke();
-			return File.ReadAllBytes(tempPath);
+			return data;
 		}
 		finally
 		{
@@ -614,21 +621,7 @@ public static class SaveHelper
 			}
 
 			// Fallback when in-memory snapshot is unavailable: isolated temp file (never overwrites active .sav).
-			byte[] data;
-			try
-			{
-				SaveLoader.Instance.Save(tempStubPath, isAutoSave: false, updateSavePointer: false);
-				ONI_Together.Networking.Synchronization.CellDeltaSyncer.OnTransferSaveTaken(forPlayer, playerKey);
-				onSerialized?.Invoke();
-				data = File.ReadAllBytes(tempStubPath);
-			}
-			finally
-			{
-				TryDeleteQuietly(tempStubPath);
-				TryDeleteQuietly(Path.ChangeExtension(tempStubPath, ".png"));
-			}
-
-			onSuccess(fileName, data);
+			onSuccess(fileName, CaptureIsolatedSaveBytes(forPlayer, playerKey, onSerialized));
 		}
 		catch (Exception ex)
 		{

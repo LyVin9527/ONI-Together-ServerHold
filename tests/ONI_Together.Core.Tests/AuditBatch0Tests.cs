@@ -16,6 +16,7 @@ internal static class AuditBatch0Tests
         ("AUD0 S1-01: the same docked rocket in both saves is reported although it is no conflict", DockedRocketIsReported),
         ("AUD0 S7-01: a rail gun belongs to its planet, a starmap craft with the same component does not", RailGunBelongsToItsPlanet),
         ("AUD0 S7-01: teardown and save must claim the same prefab counts", OwnershipMismatchIsDescribed),
+        ("AUD0 S7-01: a stored duplicant and its proxy belong to the tank, not the origin", StoredProxyOwnership),
         ("AUD0 S1-04: commands on a planet being rolled back are refused, other planets are not", SwapGateRefusesOnlyThatPlanet),
         ("AUD0 S1-02: nothing enters the command pipeline from inside a swap or a correction", CaptureRules),
         ("AUD0 S7-04: a whole save verifies, a cut or altered one does not", SaveVerifierFindsDamage),
@@ -97,6 +98,32 @@ internal static class AuditBatch0Tests
         AssertEqual(1, output.Ksav.Groups.Find(g => g.PrefabTag == "Clustercraft")?.Records.Count ?? 0);
     }
 
+    private static void StoredProxyOwnership()
+    {
+        var tank = Protocol28WorldTimelineTests.MakeEntity("CryoTank", 12f, 3f, 800);
+        tank.Components.Add(new SaveComponentBlob { TypeName = "MinionStorage", RawBytes = BitConverter.GetBytes(801) });
+        var stored = Protocol28WorldTimelineTests.MakeEntity("StoredMinion", 0f, 0f, 801);
+        stored.Components.Add(new SaveComponentBlob { TypeName = "StoredMinionIdentity", RawBytes = new byte[4] });
+        var proxy = Protocol28WorldTimelineTests.MakeEntity("MinionAssignablesProxy", 0f, 0f, 802);
+        proxy.Components.Add(new SaveComponentBlob { TypeName = "MinionAssignablesProxy", RawBytes = BitConverter.GetBytes(801) });
+        byte[] bytes = Protocol28WorldTimelineTests.BuildSyntheticSave(16, 8, 11, 22, new[] { tank, stored, proxy });
+        foreach (int id in new[] { 0, 4 })
+        {
+            var options = new SingleWorldSpliceOptions
+            {
+                TargetWorld = new WorldRect(id, id == 0 ? 0 : 8, 0, 8, 8),
+                ReadMinionStorageTargetIds = (_, raw) => new List<int> { BitConverter.ToInt32(raw, 0) },
+            };
+            var extract = SingleWorldSaveSplicer.ExtractTargetWorldForLiveSwap(
+                SingleWorldSaveSplicer.Parse(bytes), SingleWorldSaveSplicer.Parse(bytes), options);
+            foreach (string prefab in new[] { "StoredMinion", "MinionAssignablesProxy" })
+            {
+                AssertEqual(id == 4, extract.LiveOwnedPrefabCounts.ContainsKey(prefab));
+                AssertEqual(id == 4, extract.EntityGroups.Exists(group => group.PrefabTag == prefab));
+            }
+        }
+    }
+
     private static void OwnershipMismatchIsDescribed()
     {
         var a = new Dictionary<string, int> { ["Door"] = 2, ["RailGun"] = 1 };
@@ -151,6 +178,20 @@ internal static class AuditBatch0Tests
         byte[] noZlib = (byte[])whole.Clone();
         noZlib[BodyStart(whole)] = 0;
         AssertDamaged(noZlib);
+        byte[] wrongFlag = (byte[])whole.Clone();
+        Array.Clear(wrongFlag, 12, 4);
+        AssertDamaged(wrongFlag);
+
+        var rawDoc = SingleWorldSaveSplicer.Parse(whole);
+        rawDoc.IsCompressed = 0;
+        using var prefix = new MemoryStream();
+        using (var writer = new BinaryWriter(prefix, System.Text.Encoding.UTF8, leaveOpen: true))
+            SingleWorldSaveSplicer.WriteKleiString(writer, "world");
+        rawDoc.PrefixSection = prefix.ToArray();
+        byte[] raw = SingleWorldSaveSplicer.Write(rawDoc);
+        AssertTrue(SaveFileVerifier.VerifySaveBytes(raw, out string rawError), rawError);
+        AssertDamaged(Head(raw, BodyStart(raw) + 1));
+        AssertDamaged(Head(raw, BodyStart(raw) + 9));
 
         string path = Path.Combine(Path.GetTempPath(), "oni_together_verify_" + Guid.NewGuid().ToString("N") + ".sav");
         AssertFalse(SaveFileVerifier.VerifySaveFile(path, out string missing));

@@ -11,6 +11,7 @@ namespace Shared.SharedUniverse
     /// </summary>
     public sealed class SwapUploadSchedule
     {
+        public const int RetryNextFrame = -2;
         public const int ChunksPerFrame = 4;
         public const double ShareOfUpload = 0.6;
         public const int MinBytesPerSecond = 64 * 1024;
@@ -47,7 +48,7 @@ namespace Shared.SharedUniverse
             }
         }
 
-        /// <summary>One frame. <paramref name="send"/>(client, chunk) returns the bytes sent, or -1 when the client is gone.</summary>
+        /// <summary>One frame. The callback returns bytes sent, RetryNextFrame, or -1 when the client is gone.</summary>
         public void Frame(double now, Func<int, int, int> send)
         {
             _budget.Refill(now);
@@ -57,6 +58,8 @@ namespace Shared.SharedUniverse
                 for (int n = 0; n < ChunksPerFrame && _next[client] < _chunks && (!_paced[client] || _budget.CanSpend); n++)
                 {
                     int bytes = send(client, _next[client]);
+                    if (bytes == RetryNextFrame)
+                        break;
                     if (bytes < 0)
                     {
                         _next[client] = _chunks;

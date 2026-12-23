@@ -16,7 +16,7 @@ namespace ONI_Together.Networking.Synchronization
     /// the outputs of all senders (port senders and gates) of every network that is not paused go through
     /// <see cref="LogicTickCollector{TSender}"/>; the changes of all ticks of a frame leave as one LogicTickBundlePacket per
     /// ready client on ch3 (LogicStateSyncer.LateUpdate). A client that becomes ready gets a keyframe (the
-    /// whole table). A paused world is not scanned: no traffic, and its changes go out in the first tick after the resume.
+    /// whole table). A paused world is scanned only for keyframes, never for ordinary ticks.
     /// The door's logic latch (Door.Sim200ms applying the requested state) goes out as a DoorLogicState event.</item>
     /// <item>Client: replays the ticks in order, writing each tick's values into its own senders and running the networks
     /// once per tick (wires, port lights, sounds and receivers stay native). Its own senders are frozen: sensors, switches,
@@ -259,9 +259,33 @@ namespace ONI_Together.Networking.Synchronization
             Collector.ClearFrame();
         }
 
+        // ScanHost skips paused worlds and the swap explicitly forgets their old senders. Read
+        // the restored ports for a join/ACK without advancing any circuits or sending deltas.
+        private static IEnumerable<LogicTickEntry> PausedSenders()
+        {
+            var networks = Game.Instance.logicCircuitSystem.GetNetworks();
+            for (int i = 0; i < networks.Count; i++)
+            {
+                if (!(networks[i] is LogicCircuitNetwork network)
+                    || !WorldTimelineSimPatches.LogicCircuitPauseHelper.IsLogicNetworkPaused(network)) continue;
+                var senders = network.Senders;
+                for (int j = 0; j < senders.Count; j++)
+                {
+                    var sender = senders[j];
+                    if (IsDead(sender)) continue;
+                    int cell = sender.GetLogicCell();
+                    if (Grid.IsValidCell(cell))
+                        yield return new LogicTickEntry(cell, sender.GetLogicValue());
+                }
+            }
+        }
+
         private static void SendKeyframes()
         {
-            Collector.Snapshot(KeyframeEntries);
+            if (WorldTimelineService.HasAnyPausedWorld)
+                Collector.Snapshot(KeyframeEntries, WorldTimelineService.IsCellPaused, PausedSenders());
+            else
+                Collector.Snapshot(KeyframeEntries);
             KeyframeSpan[0] = new LogicTickSpan(HostTick, 0, KeyframeEntries.Count);
             var packet = LogicTickBundlePacket.Encode(true, KeyframeSpan, KeyframeEntries);
             CollectLogicDoors();
@@ -649,6 +673,8 @@ namespace ONI_Together.Networking.Synchronization
 
         /// <summary>Host, LiveWorldSwapService.OnHostReceivedClientAck (success): the client gets a fresh keyframe next frame.</summary>
         internal static void OnLiveSwapAck(ulong peerId) => Peers.OnLiveSwapAck(peerId);
+
+        internal static void ForgetPlayer(ulong peerId) => Peers.Classify(peerId, ready: false);
 
         private static void Fail(string where, Exception ex)
         {

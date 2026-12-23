@@ -39,6 +39,21 @@ namespace Shared.Sync
     /// </summary>
     public static class ConduitPausedCellRules
     {
+        // ClusterManager allocates ids 0..254. Do not alias a rocket interior to a lower planet.
+        public static (ulong, ulong, ulong, ulong) MarkPaused((ulong, ulong, ulong, ulong) mask, int worldId)
+        {
+            if (worldId < 0 || worldId >= 255) return mask;
+            ulong bit = 1UL << (worldId & 63);
+            switch (worldId >> 6)
+            {
+                case 0: mask.Item1 |= bit; break;
+                case 1: mask.Item2 |= bit; break;
+                case 2: mask.Item3 |= bit; break;
+                case 3: mask.Item4 |= bit; break;
+            }
+            return mask;
+        }
+
         public static ConduitCellSend Decide(bool paused, bool changedVsShadow, bool force)
         {
             if (paused)

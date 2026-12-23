@@ -222,6 +222,9 @@ namespace ONI_Together.SharedUniverse
 				return true;
 			if (CameraController.Instance != null && ReferenceEquals(go, CameraController.Instance.gameObject))
 				return true;
+			// The base-game starmap has its own identity on a child of SpacecraftManager.
+			if (ONI_Together.Rockets.StarmapSyncer.Instance != null && ReferenceEquals(go, ONI_Together.Rockets.StarmapSyncer.Instance.gameObject))
+				return true;
 			return false;
 		}
 
@@ -236,30 +239,20 @@ namespace ONI_Together.SharedUniverse
 			if (go == null || depth > 3)
 				return -1;
 
-			var tf = go.transform;
-			// A panel: its position is in screen pixels, which can also be a cell of a paused planet (it then stopped refreshing).
-			if (tf is RectTransform)
+			// SaveGame can be inside a real asteroid. Its colony-wide SMIs (including ColonyRationMonitor)
+			// must run even when that asteroid is paused. Screen coordinates are not world positions either.
+			if (go.transform is RectTransform || IsGlobalManagerObject(go))
 				return -1;
 
-			// 0. While a planet is paused this is asked for every object many times a second, and nearly all of them simply stand
-			//    somewhere. The special cases below are all for objects at the origin (the camera moves, but is no part of a planet).
-			var pos = tf.position;
-			if (WorldTimelineModel.StandsSomewhere(pos.x, pos.y)
-				&& (CameraController.Instance == null || !ReferenceEquals(go, CameraController.Instance.gameObject)))
-			{
-				int cell = Grid.PosToCell(pos);
-				if (Grid.IsValidCell(cell))
-					return Grid.WorldIdx[cell] == byte.MaxValue ? -1 : Grid.WorldIdx[cell];
-			}
+			// Only shortcut known physical objects. A nonzero position does not establish ownership.
+			if (go.TryGetComponent<Building>(out _) || go.TryGetComponent<MinionIdentity>(out _))
+				return go.GetMyWorldId();
 
-			if (IsGlobalManagerObject(go))
-				return -1;
-
-			// 1. Asteroid/Interior WorldContainer GOs all sit at (0,0,0) -> read wc.id directly!
+			// 1. A craft with an interior also carries its WorldContainer. Its id follows the parent while docked.
 			if (go.TryGetComponent<WorldContainer>(out var wc))
 				return wc.id;
 
-			// 2. Starmap ClusterGridEntities (Clustercraft, MeteorShowers, Impactor, POIs, RailGunPayload) sit at (0,0,0).
+			// 2. Starmap positions (including -1,0) are not planet cells.
 			if (go.TryGetComponent<ClusterGridEntity>(out var cge))
 			{
 				if (cge is Clustercraft craft)
@@ -304,13 +297,17 @@ namespace ONI_Together.SharedUniverse
 				return -1;
 			}
 
-			// 4. Worn Equippable (Atmo/Jet/Lead suits, masks, clothing) is parented under MinionAssignablesProxy at (0,0,0).
-			if (go.TryGetComponent<Equippable>(out var eq) && eq.assignee != null)
+			// 4. Equipment.Equip parents worn gear to the proxy. An assignment alone does not move a loose suit.
+			if (go.TryGetComponent<Equippable>(out var eq) && eq.isEquipped)
 			{
-				var owner = eq.assignee.GetSoleOwner();
-				var ownerGo = owner != null ? owner.gameObject : null;
-				if (ownerGo != null && !ReferenceEquals(ownerGo, go))
-					return TryResolveGameObjectWorldId(ownerGo, depth + 1);
+				var parent = go.transform.parent;
+				if (parent != null && parent.TryGetComponent<MinionAssignablesProxy>(out var wearer))
+					return TryResolveGameObjectWorldId(wearer.GetTargetGameObject(), depth + 1);
+				// Loaded but not re-parented yet. A proxy without a target cannot safely call GetSoleOwner().
+				if (eq.assignee is MinionAssignablesProxy assigned)
+					return TryResolveGameObjectWorldId(assigned.GetTargetGameObject(), depth + 1);
+				return eq.assignee is Component owner && owner != null
+					? TryResolveGameObjectWorldId(owner.gameObject, depth + 1) : -1;
 			}
 
 			// 5. StoredMinionIdentity (cryotank / rocket capsule) sits at (0,0,0) when detached -> never falsely bind to World 0.
@@ -1427,6 +1424,12 @@ namespace ONI_Together.SharedUniverse
 				}
 				case WorldPauseOpKind.ReleaseSecondary:
 				{
+					// Releasing a claim also resumes the world. Check before changing either.
+					if (LiveWorldSwapService.IsWorldLockedForSwap(worldId))
+					{
+						SendToast(requesterConnId, "星球回档正在同步，请稍后再放弃此分星。");
+						return $"swap syncing w{worldId}";
+					}
 					if (!model.SecondaryClaims.Release(requesterKey, worldId, isHost, out _))
 					{
 						if (_opRefusalLogLimiter.ShouldEmit((requesterConnId, op, worldId), MonotonicClock.Seconds, 5.0, out int sup))

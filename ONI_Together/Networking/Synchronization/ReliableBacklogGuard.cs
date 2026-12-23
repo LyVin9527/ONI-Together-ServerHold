@@ -23,6 +23,16 @@ namespace ONI_Together.Networking.Synchronization
 		private static readonly List<KeyValuePair<ulong, int>> Behind = new List<KeyValuePair<ulong, int>>();
 		private static double _nextAt;
 
+		internal static void ForgetPlayer(ulong id) => Watches.Remove(id);
+
+		internal static void Reset()
+		{
+			Watches.Clear();
+			RefreshedAt.Clear();
+			Behind.Clear();
+			_nextAt = 0.0;
+		}
+
 		/// <summary>Every frame while hosting a loaded world; looks once a second.</summary>
 		public static void Tick()
 		{

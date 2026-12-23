@@ -210,6 +210,13 @@ namespace ONI_Together.SharedUniverse
 			}
 
 			int resolvedWorld = PerPlayerOwnership.HomeWorldOf(worldId);
+			// The host finishes before the paced upload. A second swap would replace
+			// the first ACK set and the smaller payload could finish first.
+			if (LiveWorldSwapService.IsWorldLockedForSwap(resolvedWorld))
+			{
+				message = "该星球的上一次回档尚未同步完成，请稍后再试。";
+				return false;
+			}
 			var cm = ClusterManager.Instance;
 			var world = cm != null ? cm.GetWorld(resolvedWorld) : null;
 			if (world == null || world.IsModuleInterior)

@@ -1,6 +1,7 @@
 using KSerialization;
 using ONI_Together.DebugTools;
 using ONI_Together.Networking.Components;
+using ONI_Together.SharedUniverse;
 using Shared.OxySync;
 using Shared.OxySync.Attributes;
 using Shared.Profiling;
@@ -35,6 +36,25 @@ namespace ONI_Together.Networking.OxySync.Components
         public static PlantLifecycleSyncer Instance { get; private set; }
 
         public static bool IsApplyingState = false;
+
+        // Only inspected on the sending host while a client is waiting for a world swap.
+        // A branch can lose its trunk before removal, so use its own cell, not the trunk's.
+        private static readonly System.Type[] PlantHeader = { typeof(int), typeof(int), typeof(int) };
+        private static readonly System.Type[] BranchHeader = { typeof(int), typeof(int), typeof(int), typeof(int) };
+
+        internal static bool TryGetPlantCell(int netId, int methodHash, byte[] args, out int cell)
+        {
+            cell = -1;
+            if (netId != DeterministicHash.Hash32(nameof(PlantLifecycleSyncer)))
+                return false;
+            if (methodHash == DeterministicHash.Hash32(nameof(RpcSpawnPlant)) || methodHash == DeterministicHash.Hash32(nameof(RpcRemovePlant)))
+                cell = (int)RpcSerializer.Deserialize(args, PlantHeader)[2];
+            else if (methodHash == DeterministicHash.Hash32(nameof(RpcSpawnBranch)) || methodHash == DeterministicHash.Hash32(nameof(RpcRemoveBranch)))
+                cell = (int)RpcSerializer.Deserialize(args, BranchHeader)[3];
+            else
+                return false;
+            return true;
+        }
 
         private const double LIVE_EVENT_DELAY = 2.0;
 
@@ -306,6 +326,7 @@ namespace ONI_Together.Networking.OxySync.Components
         private static bool HandleSpawnPlant(PlantData data)
         {
             using var _ = Profiler.Scope();
+            if (LiveWorldSwapGuard.ShouldSuppressCell(data.Cell)) return true; // also retire pre-swap retries
 
             bool prevApplyingConfig = ONI_Together.Networking.Packets.World.BuildingConfigPacket.IsApplyingPacket;
             try
@@ -329,6 +350,7 @@ namespace ONI_Together.Networking.OxySync.Components
         private static bool HandleRemovePlant(PlantData data)
         {
             using var _ = Profiler.Scope();
+            if (LiveWorldSwapGuard.ShouldSuppressCell(data.Cell)) return true;
 
             bool prevApplyingConfig = ONI_Together.Networking.Packets.World.BuildingConfigPacket.IsApplyingPacket;
             try

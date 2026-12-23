@@ -107,7 +107,7 @@ namespace ONI_Together.Networking.Synchronization
 			Flipping.Add(holderId, chunk, now);
 			ONI_Together.DebugTools.NetPerf.StorageFlipBackoffs++;
 			if (FlipBackoffLogLimiter.ShouldEmit(chunk, now, 30.0, out int suppressed))
-				DebugConsole.Log($"[StorageReconciler] {EntityDump.PrefabOf(go)}#{holderId} keeps flipping spawn/remove: left alone for {FlippingHolders.HolderSeconds:F0}s, chunk {chunk} asks every {FlippingHolders.ChunkRequestSeconds:F0}s{DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(suppressed)}");
+				DebugConsole.Log($"[StorageReconciler] {EntityDump.PrefabOf(go)}#{holderId} keeps flipping spawn/remove: fluid backoff for {FlippingHolders.HolderSeconds:F0}s, chunk {chunk} asks every {FlippingHolders.ChunkRequestSeconds:F0}s{DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(suppressed)}");
 		}
 		private static readonly Dictionary<(int Chunk, int HolderNetId), double> LastBackoffWarnAt = new Dictionary<(int, int), double>();
 		private static readonly DiagnosticLogRateLimiter<ulong> HostResyncLogLimiter = new DiagnosticLogRateLimiter<ulong>(64);
@@ -460,12 +460,6 @@ namespace ONI_Together.Networking.Synchronization
 			while (Queue.Count > 0)
 			{
 				var pending = Queue.Peek();
-				if (Flipping.Skips(pending.Entry.HolderNetId, now))
-				{
-					Queue.Dequeue();
-					CompleteBatchEntry(pending.Batch);
-					continue;
-				}
 				if (!TryResolve(pending.Entry.HolderNetId, pending.Entry.Index, out var storage))
 				{
 					Queue.Dequeue();
@@ -485,7 +479,8 @@ namespace ONI_Together.Networking.Synchronization
 				bool changed = false;
 				try
 				{
-					done = Apply(storage, pending.Entry.Items, id => claimed.TryGetValue(id, out long where) && where != key, budgeted: true, out changed);
+					done = Apply(storage, pending.Entry.Items, id => claimed.TryGetValue(id, out long where) && where != key,
+						budgeted: true, out changed, deferFluid: Flipping.Skips(pending.Entry.HolderNetId, now));
 				}
 				catch (System.Exception ex)
 				{
@@ -525,7 +520,7 @@ namespace ONI_Together.Networking.Synchronization
 		}
 
 		/// <summary>False when the frame budget is used up (budgeted only); the storage is then tried again next frame.</summary>
-		private static bool Apply(Storage storage, List<StorageChunkStatePacket.ItemEntry> host, System.Func<int, bool> claimedElsewhere, bool budgeted, out bool appliedAnyChange)
+		private static bool Apply(Storage storage, List<StorageChunkStatePacket.ItemEntry> host, System.Func<int, bool> claimedElsewhere, bool budgeted, out bool appliedAnyChange, bool deferFluid = false)
 		{
 			appliedAnyChange = false;
 			var localItems = new List<GameObject>();
@@ -544,6 +539,8 @@ namespace ONI_Together.Networking.Synchronization
 			}
 			var hostFacts = host.Select(i => new StoredItemFacts(i.NetId, i.PrefabHash, i.Mass)).ToList();
 			var steps = StoragePlanner.Plan(hostFacts, localFacts, id => ElsewhereItem(id, storage) != null, claimedElsewhere);
+			if (deferFluid)
+				DeferFluidChurn(steps, host, localItems);
 			int heavy = StorageDigest.HeavySteps(steps);
 			if (budgeted && !Budget.TryTake(heavy)) return false;
 
@@ -647,6 +644,16 @@ namespace ONI_Together.Networking.Synchronization
 				}
 			}
 			return true;
+		}
+
+		private static void DeferFluidChurn(List<StorageStep> steps, List<StorageChunkStatePacket.ItemEntry> host, List<GameObject> local)
+		{
+			// A distillery keeps wood and solid output in the same storage as its ethanol.
+			static bool Fluid(Element element) => element != null && (element.IsGas || element.IsLiquid);
+			FlippingHolders.DeferFluidChurn(steps,
+				h => host[h].IsElement && Fluid(ElementLoader.GetElement(new Tag(host[h].PrefabHash))),
+				l => local[l].TryGetComponent<PrimaryElement>(out var pe)
+					&& ONI_Together.Patches.World.PickupablePatches.IsElementResource(local[l], pe) && Fluid(pe.Element));
 		}
 
 		/// <summary>The loose or otherwise stored item this client has under <paramref name="netId"/>, outside <paramref name="storage"/>.</summary>

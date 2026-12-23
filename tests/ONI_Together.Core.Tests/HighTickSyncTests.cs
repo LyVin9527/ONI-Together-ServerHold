@@ -14,6 +14,7 @@ static class HighTickSyncTests
         ("cell delta: legacy thresholds are the old scan", DeltaLegacy),
         ("cell delta: relative mass and temperature thresholds", DeltaThresholds),
         ("chunk world map: chunks, two worlds, clipped rects", ChunkMap),
+        ("chunk world map: pause, swap and repair include third and fourth worlds at corners", ChunkCorner),
         ("scheduler: tiers from viewport and active world", SchedulerTiers),
         ("scheduler: viewport first, budget stops it, lower tiers still move", SchedulerPriorityAndBudget),
         ("scheduler: intervals, promotion and cursor resume", SchedulerIntervals),
@@ -294,7 +295,7 @@ static class HighTickSyncTests
         Equal(3, map.ChunkOfCell(16 * 40));
         map.AddCell(0, 0);
         map.AddCell(1, 1);
-        map.AddCell(2, 2); // a third world in chunk 0 is dropped
+        map.AddCell(2, 2); // a third world in chunk 0 is not a priority slot
         map.AddCell(3, 255);
         True(map.Contains(0, 0));
         True(map.Contains(0, 1));
@@ -304,6 +305,27 @@ static class HighTickSyncTests
         Equal(ChunkWorldMap.NoWorld, map.PrimaryWorld(1));
         map.CellRect(5, out int x0, out int y0, out int x1, out int y1);
         Equal(32, x0); Equal(16, y0); Equal(40, x1); Equal(20, y1);
+    }
+
+    static void ChunkCorner()
+    {
+        var map = new ChunkWorldMap(32, 32);
+        map.AddCell(0, 0);
+        map.AddCell(1, 4);
+        map.AddCell(32, 9);
+        map.AddCell(33, 254);
+        map.AddCell(34, 9);
+        map.AddCell(35, 255);
+        Equal(2, map.AdditionalWorlds(0).Count);
+        True(map.Covers(0, 0) && map.Covers(0, 4) && map.Covers(0, 9) && map.Covers(0, 254));
+        False(map.Covers(0, 255));
+        var planner = new CellResyncPlanner(map);
+        Equal(1, planner.WorldChunks(9).Count);
+        Equal(0, planner.WorldChunks(254)[0]);
+        map.Clear();
+        planner.InvalidateMap();
+        Equal(0, map.AdditionalWorlds(0).Count);
+        Equal(0, planner.WorldChunks(9).Count);
     }
 
     /// <summary>A 4 x 2 chunk grid: world 0 owns the left half, world 1 the right half.</summary>

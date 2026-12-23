@@ -126,6 +126,9 @@ namespace ONI_Together.Networking
             }
         }
 
+        internal static bool IsCurrent(ulong clientID, string transferId) =>
+            ActiveTransfers.ContainsKey(GetTransferKey(clientID, transferId));
+
         public static void ForgetPlayer(ulong clientID)
         {
             using var _ = Profiler.Scope();
@@ -206,7 +209,8 @@ namespace ONI_Together.Networking
                     PayloadBytes = SecureTransferPacket.SerializeSaveFileChunk(chunkPacket)
                 };
 
-                PacketSender.SendToPlayer(transfer.ClientID, securePacket);
+                // Retries must stay behind the original pieces, including across a replacement transfer.
+                PacketSender.SendToPlayer(transfer.ClientID, securePacket, PacketSendMode.ReliableImmediateBulkTransfer);
 
                 // Update per-chunk resend timestamp only; LastActivity advances strictly on client ACK.
                 transfer.ChunkSentTime[chunkIndex] = System.DateTime.Now;

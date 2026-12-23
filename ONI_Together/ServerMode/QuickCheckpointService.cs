@@ -581,17 +581,16 @@ namespace ONI_Together.ServerMode
 			MultiplayerPauseHold.Acquire(PauseHoldReason.HardSync, "quick sl reload");
 			try
 			{
-				if (savePreReloadBackup)
-				{
-					// Save a pre-reload backup while protecting fullSrc so reloading the oldest PreReload never prunes itself!
-					SaveCheckpoint(QuickCheckpointKind.PreReload, silent: true, protectedPath: fullSrc);
-				}
-
 				// Validate and copy BEFORE notifying/disconnecting clients so a missing/locked/damaged file never kicks players.
 				if (!File.Exists(fullSrc))
 					throw new FileNotFoundException($"Checkpoint file missing before reload: {fullSrc}", fullSrc);
 				if (!Shared.SharedUniverse.SaveFileVerifier.VerifySaveFile(fullSrc, out string damage))
 					throw new IOException($"{fileName} is damaged: {damage}");
+				// ReloadCheckpoint rejects an active swap. After a failed swap the colony itself
+				// is incomplete: never save it, but still allow the operator's recovery load.
+				bool needBackup = savePreReloadBackup && !ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked;
+				if (needBackup && SaveCheckpoint(QuickCheckpointKind.PreReload, silent: true, prune: false) == null)
+					throw new IOException("无法保存读档前的检查点，已取消读档。");
 				MoonoDedicatedBridge.WaitAllBackgroundSaves(); // a save still being written must not land on top of the copy
 
 				if (!string.Equals(fullSrc, fullDst, System.StringComparison.OrdinalIgnoreCase))
@@ -615,6 +614,8 @@ namespace ONI_Together.ServerMode
 						_deleteWhenLoaded = fullSrc;
 				}
 
+				if (needBackup)
+					PruneAfter(fullSrc);
 				string label = !string.IsNullOrEmpty(customLabel) ? customLabel : FormatLabel(checkpointPath);
 				string clientMsg = string.Format(SM.QUICK_SL_CLIENT_WAITING, label);
 				string hostMsg = string.Format(SM.QUICK_SL_HOST_RELOADING, label);

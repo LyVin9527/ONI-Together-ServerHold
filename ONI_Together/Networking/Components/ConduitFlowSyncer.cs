@@ -148,7 +148,7 @@ namespace ONI_Together.Networking.Components
 		private byte _scanRemainderQ;
 		private bool _scanHostFreeze;
 		private bool _lastHostFreeze = true;
-		private ulong _pausedWorldMask;
+		private (ulong, ulong, ulong, ulong) _pausedWorldMask;
 		private readonly HashSet<ulong> _sentThisScan = new HashSet<ulong>();
 		private readonly HashSet<ulong> _movingThisScan = new HashSet<ulong>();
 		private readonly long[] _hostTicks = new long[2];
@@ -221,17 +221,17 @@ namespace ONI_Together.Networking.Components
 			};
 		}
 
-		/// <summary>Bit per paused world id below 64 (WorldTimelineService); 0 when no world is paused.</summary>
-		private static ulong PausedWorldMask()
+		/// <summary>One bit per paused world, including inherited pauses in landed interiors.</summary>
+		private static (ulong, ulong, ulong, ulong) PausedWorldMask()
 		{
-			if (!WorldTimelineService.HasAnyPausedWorld || ClusterManager.Instance == null) return 0UL;
-			ulong mask = 0UL;
+			if (!WorldTimelineService.HasAnyPausedWorld || ClusterManager.Instance == null) return default;
+			(ulong, ulong, ulong, ulong) mask = default;
 			foreach (var w in ClusterManager.Instance.WorldContainers)
 			{
 				if (w == null) continue;
 				int id = w.id;
-				if (id >= 0 && id < 64 && WorldTimelineService.IsWorldPaused(id))
-					mask |= 1UL << id;
+				if (WorldTimelineService.IsWorldPaused(id))
+					mask = ConduitPausedCellRules.MarkPaused(mask, id);
 			}
 			return mask;
 		}
@@ -341,7 +341,7 @@ namespace ONI_Together.Networking.Components
 			inst._gasShown.Clear();
 			inst._liquidShown.Clear();
 			inst._lastHostFreeze = true;
-			inst._pausedWorldMask = 0UL;
+			inst._pausedWorldMask = default;
 			inst._sentThisScan.Clear();
 			inst._movingThisScan.Clear();
 			inst._initialized = false;
@@ -552,7 +552,7 @@ namespace ONI_Together.Networking.Components
 				_freezeFlagResends++;
 				DebugConsole.Log($"[ConduitFlowSyncer] client pipe freeze {(_scanHostFreeze ? "on" : "off")} (conduitfreeze={HighTickSettings.ConduitFreeze} conduitedge={HighTickSettings.ConduitSimEdge}): full resend");
 			}
-			ulong pausedMask = PausedWorldMask();
+			var pausedMask = PausedWorldMask();
 			if (_pausedWorldMask != pausedMask)
 			{
 				// A world resumed: frozen clients showed its pipes still. A world paused: its last tick may have been lost on the

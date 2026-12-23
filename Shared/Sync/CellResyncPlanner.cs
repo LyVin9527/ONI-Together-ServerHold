@@ -36,7 +36,7 @@ namespace Shared.Sync
             list = new List<int>();
             if (world >= 0)
                 for (int chunk = 0; chunk < _map.Count; chunk++)
-                    if (_map.Contains(chunk, world)) list.Add(chunk);
+                    if (_map.Covers(chunk, world)) list.Add(chunk);
             _worldChunks[world] = list;
             return list;
         }
@@ -60,7 +60,7 @@ namespace Shared.Sync
                 foreach (int chunk in rechecks)
                 {
                     if (into.Count >= cap) break;
-                    if (chunk >= 0 && chunk < _map.Count && _map.Contains(chunk, world) && !into.Contains(chunk)) into.Add(chunk);
+                    if (chunk >= 0 && chunk < _map.Count && _map.Covers(chunk, world) && !into.Contains(chunk)) into.Add(chunk);
                 }
             }
 
@@ -74,7 +74,7 @@ namespace Shared.Sync
                     for (int cx = x0; cx <= x1; cx++)
                     {
                         int chunk = cy * _map.ChunksPerRow + cx;
-                        if (_map.Contains(chunk, world) && now - _lastChecked[chunk] >= recheckSeconds && !into.Contains(chunk))
+                        if (_map.Covers(chunk, world) && now - _lastChecked[chunk] >= recheckSeconds && !into.Contains(chunk))
                             _viewport.Add(chunk);
                     }
                 _viewport.Sort((a, b) => a == b ? 0 : _lastChecked[a] != _lastChecked[b] ? _lastChecked[a].CompareTo(_lastChecked[b]) : a.CompareTo(b));

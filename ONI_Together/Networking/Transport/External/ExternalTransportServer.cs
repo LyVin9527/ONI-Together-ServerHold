@@ -6,6 +6,7 @@ using ONI_Together.Networking.Transfer;
 using ONI_Together.ServerMode;
 using Shared;
 using Shared.Profiling;
+using Shared.SharedUniverse;
 using Shared.Time;
 using System;
 using System.Collections.Generic;
@@ -225,8 +226,9 @@ namespace ONI_Together.Networking.Transport.External
             double now = MonotonicClock.Seconds;
             for (int i = 0; i < _loadingClients.Count; i++)
             {
-                if (_loadingClients[i].ClientId == clientId ||
-                    (!string.IsNullOrEmpty(resolvedName) && _loadingClients[i].PlayerName == resolvedName))
+                var pending = _loadingClients[i];
+                if (ReturnRosterRules.MatchesLoad(playerKey, pending.PlayerKey,
+                    pending.ClientId == clientId || (!string.IsNullOrEmpty(resolvedName) && pending.PlayerName == resolvedName)))
                 {
                     _loadingClients[i] = new LoadingClientEntry
                     {
@@ -250,10 +252,12 @@ namespace ONI_Together.Networking.Transport.External
 
         public override bool ConsumeReconnectFromLoad(ulong clientId, string playerName)
         {
+            ONI_Together.SharedUniverse.PlayerIdentityService.TryGetPlayerKey(clientId, out string playerKey);
             for (int i = 0; i < _loadingClients.Count; i++)
             {
-                if (_loadingClients[i].ClientId == clientId ||
-                    (!string.IsNullOrEmpty(playerName) && _loadingClients[i].PlayerName == playerName))
+                var pending = _loadingClients[i];
+                if (ReturnRosterRules.MatchesLoad(playerKey, pending.PlayerKey,
+                    pending.ClientId == clientId || (!string.IsNullOrEmpty(playerName) && pending.PlayerName == playerName)))
                 {
                     _loadingClients.RemoveAt(i);
                     return true;
@@ -262,7 +266,8 @@ namespace ONI_Together.Networking.Transport.External
 
             for (int i = 0; i < _loadingClients.Count; i++)
             {
-                if (!MultiplayerSession.ConnectedPlayers.ContainsKey(_loadingClients[i].ClientId))
+                if (!PlayerKey.IsPersistent(playerKey) && !PlayerKey.IsPersistent(_loadingClients[i].PlayerKey)
+                    && !MultiplayerSession.ConnectedPlayers.ContainsKey(_loadingClients[i].ClientId))
                 {
                     _loadingClients.RemoveAt(i);
                     return true;
@@ -294,9 +299,10 @@ namespace ONI_Together.Networking.Transport.External
 
         private bool IsClientMarkedLoading(ulong clientId)
         {
+            ONI_Together.SharedUniverse.PlayerIdentityService.TryGetPlayerKey(clientId, out string key);
             for (int i = 0; i < _loadingClients.Count; i++)
             {
-                if (_loadingClients[i].ClientId == clientId)
+                if (ReturnRosterRules.MatchesLoad(key, _loadingClients[i].PlayerKey, _loadingClients[i].ClientId == clientId))
                     return true;
             }
             return false;
@@ -312,7 +318,7 @@ namespace ONI_Together.Networking.Transport.External
                 {
                     var expired = _loadingClients[i];
                     DebugConsole.LogWarning($"[Transport-API] '{_provider.Id}' timed out waiting for loading client '{expired.PlayerName}' to reconnect ({timeoutSeconds:F0}s).");
-                    JoinReplayManager.MarkFallbackRequired(expired.ClientId, null, expired.PlayerName, "loading-timeout");
+                    JoinReplayManager.MarkFallbackRequired(expired.ClientId, expired.PlayerKey, expired.PlayerName, "loading-timeout");
                     ReturningPlayers.TimedOut(expired.PlayerKey, expired.PlayerName);
                     _loadingClients.RemoveAt(i);
                     removedAny = true;

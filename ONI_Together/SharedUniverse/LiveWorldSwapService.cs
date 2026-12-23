@@ -183,6 +183,12 @@ namespace ONI_Together.SharedUniverse
 
 		public static bool HasAnyPendingClientAcks => _pendingAcksByWorld.Count > 0;
 
+		internal static void ForgetPlayer(ulong clientId)
+		{
+			foreach (var state in _pendingAcksByWorld.Values)
+				state.PendingClients.Remove(clientId);
+		}
+
 		/// <summary>A client still has to confirm a swap; confirmations that never come are given up after MaxAckWaitSeconds.</summary>
 		public static bool IsAnyClientApplyingSwap()
 		{
@@ -284,9 +290,9 @@ namespace ONI_Together.SharedUniverse
 					}
 					return -1;
 				}
-				if (cur.TryGetComponent<Equippable>(out var eq) && eq != null && eq.assignee != null)
+				if (cur.TryGetComponent<Equippable>(out var eq) && eq != null && AssigneeOf(eq) is KMonoBehaviour owner)
 				{
-					var ownerGo = eq.assignee.GetSoleOwner()?.gameObject;
+					var ownerGo = owner != null ? owner.gameObject : null;
 					if (ownerGo != null && !ownerGo.IsNullOrDestroyed() && !ReferenceEquals(ownerGo, cur))
 					{
 						cur = ownerGo;
@@ -305,17 +311,7 @@ namespace ONI_Together.SharedUniverse
 					return -1;
 				}
 
-				int worldId = cur.GetMyWorldId();
-				if (worldId >= 0)
-					return worldId;
-				int cell = Grid.PosToCell(cur.transform.position);
-				if (Grid.IsValidCell(cell))
-				{
-					int cw = Grid.WorldIdx[cell];
-					if (cw != byte.MaxValue)
-						return cw;
-				}
-				return -1;
+				return WorldTimelineService.TryResolveGameObjectWorldId(cur);
 			}
 			return -1;
 		}
@@ -355,7 +351,12 @@ namespace ONI_Together.SharedUniverse
 			if (packet is SyncVarBatchPacket svbp)
 				return IsClientPendingSwapForNetId(clientId, svbp.NetId);
 			if (packet is ClientRpcPacket rpc)
+			{
+				// PlantLifecycleSyncer is global. Its NetId says nothing about the world of the plant.
+				if (PlantLifecycleSyncer.TryGetPlantCell(rpc.NetId, rpc.MethodHash, rpc.Args, out int plantCell))
+					return IsClientPendingSwapForCell(clientId, plantCell);
 				return IsClientPendingSwapForNetId(clientId, rpc.NetId);
+			}
 			if (packet is ToggleEffectPacket tep)
 				return IsClientPendingSwapForNetId(clientId, tep.MinionNetId);
 			if (packet is StorageItemPacket sip)
@@ -461,7 +462,7 @@ namespace ONI_Together.SharedUniverse
 				return false;
 			}
 			// Nothing has been touched yet: what the teardown would destroy must be what the save handed over, prefab by prefab.
-			string mismatch = LiveWorldSwapRules.DescribeOwnershipMismatch(CountOwnedSaveRoots(payload.WorldId, payload.Rect), savedPrefabCounts);
+			string mismatch = LiveWorldSwapRules.DescribeOwnershipMismatch(CountOwnedSaveRoots(payload.Rect), savedPrefabCounts);
 			if (mismatch.Length > 0)
 			{
 				error = $"live objects and save records of this planet differ: {mismatch}";
@@ -507,10 +508,10 @@ namespace ONI_Together.SharedUniverse
 		}
 
 		/// <summary>The saved top-level objects the teardown would take, per save group (the counterpart of the save's own records).</summary>
-		private static Dictionary<string, int> CountOwnedSaveRoots(int worldId, WorldRect rect)
+		private static Dictionary<string, int> CountOwnedSaveRoots(WorldRect rect)
 		{
 			var owned = new HashSet<int>();
-			foreach (var go in CollectLiveWorldEntities(worldId, rect))
+			foreach (var go in CollectLiveWorldEntities(rect))
 				owned.Add(go.GetInstanceID());
 
 			var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -578,10 +579,11 @@ namespace ONI_Together.SharedUniverse
 				if (world != null)
 					ackRect = new WorldRect(worldId, world.WorldOffset.x, world.WorldOffset.y, world.WorldSize.x, world.WorldSize.y);
 			}
-			else if (state.SwapId == swapId)
+			else
 			{
+				if (state.SwapId != swapId || !state.PendingClients.Remove(peerId))
+					return; // a stale failure must not start a rejoin during a newer rollback
 				ackRect = state.Rect;
-				state.PendingClients.Remove(peerId);
 				if (state.PendingClients.Count == 0)
 					_pendingAcksByWorld.Remove(worldId);
 			}
@@ -848,22 +850,34 @@ namespace ONI_Together.SharedUniverse
 			double startedAt = MonotonicClock.Seconds;
 			var paced = clients.ConvertAll(id => !Networking.Transfer.TcpFileTransferServer.IsLanClient(id)).ToArray();
 			var schedule = new SwapUploadSchedule(totalChunks, paced, HighTickSettings.TotalServerUploadCapBytesPerSecond, startedAt);
+			var failedSince = new double?[clients.Count];
 			while (true)
 			{
-				if (!MultiplayerSession.IsHostInSession)
+				if (!MultiplayerSession.IsHostInSession
+					|| !_pendingAcksByWorld.TryGetValue(worldId, out var waiting) || waiting.SwapId != swapId)
 					yield break;
 				double now = MonotonicClock.Seconds;
 				schedule.Frame(now, (client, chunk) =>
 				{
 					ulong cid = clients[client];
-					if (!MultiplayerSession.ConnectedPlayers.TryGetValue(cid, out var p) || p?.Connection == null)
+					if (!waiting.PendingClients.Contains(cid)
+						|| !MultiplayerSession.ConnectedPlayers.TryGetValue(cid, out var p) || p?.Connection == null)
 						return -1;
-					PacketSender.SendToPlayer(cid, packets[chunk], PacketSendMode.ReliableImmediateBulkTransfer);
+					if (!PacketSender.SendToPlayer(cid, packets[chunk], PacketSendMode.ReliableImmediateBulkTransfer))
+					{
+						// A missing piece leaves the client on the old planet forever: no complete assembly, no ACK.
+						double firstFailure = failedSince[client] ?? now;
+						failedSince[client] = firstFailure;
+						if (now - firstFailure < 5.0)
+							return SwapUploadSchedule.RetryNextFrame;
+						OnHostReceivedClientAck(cid, swapId, worldId, success: false, error: "chunk-send-failed");
+						return -1;
+					}
+					failedSince[client] = null;
 					return packets[chunk].Data.Length;
 				});
 				// The wait for the clients' answers begins with the last piece.
-				if (_pendingAcksByWorld.TryGetValue(worldId, out var waiting) && waiting.SwapId == swapId)
-					waiting.StartedAt = now;
+				waiting.StartedAt = now;
 				if (schedule.Done)
 					break;
 				yield return null;
@@ -1182,7 +1196,7 @@ namespace ONI_Together.SharedUniverse
 			}
 
 			// 5. Collect EVERY live SaveLoadRoot belonging to W (matching SingleWorldSaveSplicer ownership rules!).
-			var targetObjects = CollectLiveWorldEntities(worldId, rect);
+			var targetObjects = CollectLiveWorldEntities(rect);
 
 			// 6. Prepare teardown suppression on all collected entities (prevent SimCellOccupier vacuum replace,
 			//    KAnimGraphTileVisualizer cleanup churn, Assignment unassign spam, Equipment.UnequipAll, and Storage.DropAll spills).
@@ -1303,7 +1317,7 @@ namespace ONI_Together.SharedUniverse
 			return stored != null ? stored.GetComponent<IAssignableIdentity>() : null;
 		}
 
-		private static List<GameObject> CollectLiveWorldEntities(int worldId, WorldRect rect)
+		private static List<GameObject> CollectLiveWorldEntities(WorldRect rect)
 		{
 			var result = new List<GameObject>(1024);
 			var seenIds = new HashSet<int>();
@@ -1338,6 +1352,20 @@ namespace ONI_Together.SharedUniverse
 						continue;
 					for (int i = 0; i < list.Count; i++)
 						AddRootCandidate(list[i]);
+				}
+			}
+
+			// TryPlant activates the plant immediately, but SaveLoadRoot registers only in Start.
+			// Util.KInstantiate already registered its id. Include that frame's plants in teardown
+			// (not the preflight save counts) before they can start in the replacement world.
+			if (LiveWorldSwapGuard.IsSwapping && LiveWorldSwapGuard.TryGetKPrefabIdMap(KPrefabIDTracker.Get()) is { } tracked)
+			{
+				foreach (var id in tracked.Values)
+				{
+					if (id == null || !id.HasTag(GameTags.Plant) || !id.gameObject.activeInHierarchy)
+						continue;
+					if (id.TryGetComponent<SaveLoadRoot>(out var root) && root != null && !root.isSpawned)
+						AddRootCandidate(root);
 				}
 			}
 
@@ -1396,15 +1424,10 @@ namespace ONI_Together.SharedUniverse
 				var go = allRoots[i].gameObject;
 				if (go.TryGetComponent<MinionAssignablesProxy>(out var proxy) && proxy != null)
 				{
-					int tid = proxy.target_instance_id;
-					bool belongs = targetDupeInstanceIds.Contains(tid);
-					if (!belongs)
-					{
-						var tgo = proxy.GetTargetGameObject();
-						if (tgo != null && rect.ContainsPosition(tgo.transform.position.x, tgo.transform.position.y))
-							belongs = true;
-					}
-					if (belongs && go.TryGetComponent<KPrefabID>(out var pk) && pk != null && pk.InstanceID != 0)
+					// MinionStorage creates all stored identities at Vector3.zero, even on other planets.
+					// The first pass already included the ids held by this planet's storage.
+					if (targetDupeInstanceIds.Contains(proxy.target_instance_id)
+						&& go.TryGetComponent<KPrefabID>(out var pk) && pk != null && pk.InstanceID != 0)
 						targetProxyInstanceIds.Add(pk.InstanceID);
 				}
 			}
@@ -1423,24 +1446,12 @@ namespace ONI_Together.SharedUniverse
 				{
 					owned = go.TryGetComponent<KPrefabID>(out var sk) && sk != null && targetStoredMinionInstanceIds.Contains(sk.InstanceID);
 				}
-				else if (go.TryGetComponent<Equippable>(out var eq) && eq != null
-					&& AssigneeOf(eq) is IAssignableIdentity assignee && !(assignee is AssignmentGroup))
+				else if (go.TryGetComponent<Equippable>(out var eq) && eq != null && AssigneeOf(eq) is KMonoBehaviour assignee)
 				{
-					// A group ("public") is no owner: such equipment belongs to the planet it lies on, as in the save.
-					var ownerGo = assignee.GetSoleOwner()?.gameObject;
-					if (ownerGo != null)
-					{
-						if (ownerGo.TryGetComponent<KPrefabID>(out var ok) && ok != null
-							&& (targetProxyInstanceIds.Contains(ok.InstanceID) || targetDupeInstanceIds.Contains(ok.InstanceID)))
-						{
-							owned = true;
-						}
-						else
-						{
-							int ownerWorld = WorldTimelineService.TryResolveGameObjectWorldId(ownerGo);
-							owned = ownerWorld == worldId;
-						}
-					}
+					// Match the saved assignee reference directly. A public group has no such reference;
+					// GetSoleOwner can name its only member or dereference a proxy whose target is gone.
+					owned = assignee != null && assignee.TryGetComponent<KPrefabID>(out var ok) && ok != null
+						&& (targetProxyInstanceIds.Contains(ok.InstanceID) || targetDupeInstanceIds.Contains(ok.InstanceID));
 				}
 				else if (go.TryGetComponent<Pickupable>(out var pick) && pick != null && pick.storage != null)
 				{

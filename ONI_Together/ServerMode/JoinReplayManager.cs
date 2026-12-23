@@ -778,7 +778,8 @@ namespace ONI_Together.ServerMode
             {
                 for (int i = FallbackTombstones.Count - 1; i >= 0; i--)
                 {
-                    if (FallbackTombstones[i].InitialRequesterId == clientId)
+                    if (FallbackTombstones[i].InitialRequesterId == clientId
+                        && ReturnRosterRules.MatchesLoad(playerKey, FallbackTombstones[i].PlayerKey, legacyMatch: true))
                         return i;
                 }
             }
@@ -814,7 +815,8 @@ namespace ONI_Together.ServerMode
             {
                 for (int i = Sessions.Count - 1; i >= 0; i--)
                 {
-                    if (Sessions[i].InitialRequesterId == clientId)
+                    if (Sessions[i].InitialRequesterId == clientId
+                        && ReturnRosterRules.MatchesLoad(playerKey, Sessions[i].PlayerKey, legacyMatch: true))
                         return i;
                 }
             }

@@ -272,6 +272,23 @@ namespace ONI_Together.SharedUniverse
 			UpdateTimetableRows(schedules);
 		}
 
+		private static bool ReceivesTick(object owner, int tickingClock)
+		{
+			// ResolveClockWorldId maps a flying interior to -1. Check the actual interior
+			// before losing that distinction, including when a schedule also has active crew.
+			try
+			{
+				int world = WorldTimelineService.TryResolveWorldId(owner);
+				return WorldClockMath.ReceivesTick(ResolveClockWorldId(world), tickingClock, WorldTimelineService.IsWorldPaused(world));
+			}
+			catch (Exception ex)
+			{
+				// As in ClockWorldOf: a disappearing owner must not interrupt a schedule filter midway.
+				WarnOnce("tick owner", ex);
+				return tickingClock == -1;
+			}
+		}
+
 		private static bool HasAssigneeOn(Schedule schedule, int clockWorld)
 		{
 			var assigned = schedule.assigned;
@@ -280,7 +297,7 @@ namespace ONI_Together.SharedUniverse
 			for (int i = 0; i < assigned.Count; i++)
 			{
 				var s = assigned[i]?.Get();
-				if (s != null && ClockWorldOf(s) == clockWorld)
+				if (s != null && ReceivesTick(s, clockWorld))
 					return true;
 			}
 			return false;
@@ -316,7 +333,7 @@ namespace ONI_Together.SharedUniverse
 			for (int i = 0; i < all.Count; i++)
 			{
 				var s = all[i]?.Get();
-				if (s != null && ClockWorldOf(s) == TickWorld)
+				if (s != null && ReceivesTick(s, TickWorld))
 					schedule.assigned.Add(all[i]);
 			}
 			return all;
@@ -420,9 +437,9 @@ namespace ONI_Together.SharedUniverse
 			try
 			{
 				object owner = entry.extended ? entry.context : entry.handler?.Target;
-				int w = owner != null && IsWorldBound(owner.GetType()) ? ClockWorldOf(owner) : -1;
-				// Global clock: everything without a planet clock. A planet clock: only that planet's subscribers.
-				return RouteMode == 1 ? w < 0 : w >= 0 && w == RouteWorld;
+				if (owner == null || !IsWorldBound(owner.GetType()))
+					return RouteMode == 1;
+				return ReceivesTick(owner, RouteMode == 1 ? -1 : RouteWorld);
 			}
 			catch (Exception ex)
 			{

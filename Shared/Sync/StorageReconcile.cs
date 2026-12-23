@@ -239,7 +239,7 @@ namespace Shared.Sync
 
     /// <summary>
     /// Client: machines whose buffer fills and drains on both sides (pumps, vents, toilets, converters), so that correcting it
-    /// only goes back and forth. Such a machine is left alone for a while. Its chunk still asks the host, only less often: the
+    /// only goes back and forth. Fluid-only churn can wait. Its chunk still asks the host, only less often: the
     /// fridge next to it would otherwise wait with it for a missing meal.
     /// </summary>
     public sealed class FlippingHolders
@@ -249,15 +249,41 @@ namespace Shared.Sync
 
         private readonly Dictionary<int, double> _holderUntil = new Dictionary<int, double>();
         private readonly Dictionary<int, (double Until, double NextRequest)> _chunks = new Dictionary<int, (double Until, double NextRequest)>();
+        private double _nextSweep;
 
         public void Add(int holder, int chunk, double now)
         {
+            // Demolished holders may never be looked up again.
+            if (now >= _nextSweep)
+            {
+                _nextSweep = now + HolderSeconds;
+                var expired = new List<int>();
+                foreach (var pair in _holderUntil)
+                    if (pair.Value <= now) expired.Add(pair.Key);
+                foreach (int id in expired) _holderUntil.Remove(id);
+            }
             _holderUntil[holder] = now + HolderSeconds;
             double next = _chunks.TryGetValue(chunk, out var known) ? known.NextRequest : now + ChunkRequestSeconds;
             _chunks[chunk] = (now + HolderSeconds, next);
         }
 
-        /// <summary>Whether the host's list for this holder is passed over now.</summary>
+        /// <summary>
+        /// Hold only a buffer's fluid spawn/removal churn. A mixed repair stays intact: a removal
+        /// can free the NetId needed by a later spawn. Never delay a transfer or an in-place update.
+        /// </summary>
+        public static void DeferFluidChurn(List<StorageStep> steps, Func<int, bool> hostFluid, Func<int, bool> localFluid)
+        {
+            foreach (var step in steps)
+            {
+                if (step.Kind == StorageStepKind.MoveIn || step.Kind == StorageStepKind.Adopt
+                    || (step.Kind == StorageStepKind.Spawn && !hostFluid(step.Host))
+                    || (step.Kind == StorageStepKind.Remove && !localFluid(step.Local)))
+                    return;
+            }
+            steps.RemoveAll(step => step.Kind == StorageStepKind.Spawn || step.Kind == StorageStepKind.Remove);
+        }
+
+        /// <summary>Whether this holder is in the fluid backoff window.</summary>
         public bool Skips(int holder, double now)
         {
             if (!_holderUntil.TryGetValue(holder, out double until))
@@ -302,6 +328,7 @@ namespace Shared.Sync
         {
             _holderUntil.Clear();
             _chunks.Clear();
+            _nextSweep = 0;
         }
     }
 

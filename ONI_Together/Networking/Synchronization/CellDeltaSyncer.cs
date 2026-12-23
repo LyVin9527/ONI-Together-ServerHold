@@ -250,7 +250,7 @@ namespace ONI_Together.Networking.Synchronization
             List<int> worldChunks = null;
             for (int c = 0; c < totalChunks; c++)
             {
-                if (_map.PrimaryWorld(c) == worldId || _map.SecondaryWorld(c) == worldId)
+                if (_map.Covers(c, worldId))
                 {
                     worldChunks ??= new List<int>();
                     worldChunks.Add(c);
@@ -817,7 +817,12 @@ namespace ONI_Together.Networking.Synchronization
             if (wA < 0 || !WorldTimelineService.IsWorldPaused(wA))
                 return false;
             int wB = _map.SecondaryWorld(chunk);
-            return wB < 0 || WorldTimelineService.IsWorldPaused(wB);
+            if (wB < 0) return true;
+            if (!WorldTimelineService.IsWorldPaused(wB)) return false;
+            var extra = _map.AdditionalWorlds(chunk);
+            for (int i = 0; i < extra.Count; i++)
+                if (!WorldTimelineService.IsWorldPaused(extra[i])) return false;
+            return true;
         }
 
         private static bool IsChunkPendingSwapForClient(Client client, int chunk)
@@ -829,7 +834,12 @@ namespace ONI_Together.Networking.Synchronization
             if (wA >= 0 && LiveWorldSwapService.IsClientPendingSwapForWorld(playerId, wA))
                 return true;
             int wB = _map.SecondaryWorld(chunk);
-            return wB >= 0 && LiveWorldSwapService.IsClientPendingSwapForWorld(playerId, wB);
+            if (wB < 0) return false;
+            if (LiveWorldSwapService.IsClientPendingSwapForWorld(playerId, wB)) return true;
+            var extra = _map.AdditionalWorlds(chunk);
+            for (int i = 0; i < extra.Count; i++)
+                if (LiveWorldSwapService.IsClientPendingSwapForWorld(playerId, extra[i])) return true;
+            return false;
         }
 
         private static void ScheduleVacuumEcho(Client client, int cell, int width, int height, ushort vacuumIdx, CellPhase[] phases, double now)

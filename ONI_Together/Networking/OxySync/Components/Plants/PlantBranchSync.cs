@@ -75,6 +75,8 @@ namespace ONI_Together.Networking.OxySync.Components
 		public static bool TrySpawn(BranchData data, int attempt, out bool retry)
 		{
 			retry = false;
+			if (ONI_Together.SharedUniverse.LiveWorldSwapGuard.ShouldSuppressCell(data.BranchCell))
+				return true;
 			var facts = new BranchSpawnFacts { Slot = data.Slot };
 			GameObject known = Find(data.BranchNetId);
 			facts.KnownByNetId = known != null;
@@ -141,6 +143,8 @@ namespace ONI_Together.Networking.OxySync.Components
 		public static bool Remove(BranchData data)
 		{
 			_waiting.Remove(data.BranchNetId);
+			if (ONI_Together.SharedUniverse.LiveWorldSwapGuard.ShouldSuppressCell(data.BranchCell))
+				return true;
 			GameObject go = Find(data.BranchNetId);
 			if (go == null)
 			{

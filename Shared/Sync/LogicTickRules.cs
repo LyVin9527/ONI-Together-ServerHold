@@ -313,9 +313,16 @@ namespace Shared.Sync
         /// The whole table, one entry per cell ascending (the keyframe of a client that becomes ready): where two senders
         /// share a cell (a building being replaced) the one observed last wins, two observed in the same tick are ORed.
         /// </summary>
-        public void Snapshot(List<LogicTickEntry> into)
+        public void Snapshot(List<LogicTickEntry> into, Predicate<int>? pausedCell = null, IEnumerable<LogicTickEntry>? pausedSenders = null)
         {
             into.Clear();
+            if (pausedCell != null && pausedSenders != null)
+            {
+                // Only the joining peer gets this snapshot. Drop the stale baseline so all peers
+                // see the first running tick even if the signal returned to its pre-pause value.
+                ForgetCells(pausedCell);
+                into.AddRange(pausedSenders);
+            }
             _byCell.Clear();
             foreach (var shadow in _shadow.Values)
             {
@@ -365,7 +372,11 @@ namespace Shared.Sync
         public int Replay(bool keyframe, IReadOnlyList<LogicTickSpan> ticks, IReadOnlyList<LogicTickEntry> entries, Action<int, int> write, Action<uint> propagate)
         {
             Bundles++;
-            if (keyframe) Keyframes++;
+            if (keyframe)
+            {
+                Keyframes++;
+                HostValues.Clear(); // A full table replaces the old one, including removed ports.
+            }
             if (ticks.Count > MaxTicksPerBundle) MaxTicksPerBundle = ticks.Count;
             int replayed = 0;
             for (int t = 0; t < ticks.Count; t++)

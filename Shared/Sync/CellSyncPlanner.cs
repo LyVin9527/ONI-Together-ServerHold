@@ -122,8 +122,8 @@ namespace Shared.Sync
 
     /// <summary>
     /// The 16x16 chunks of the global grid (<see cref="EntityDigest.ChunkSize"/>, the interest-group chunks) and the
-    /// worlds with cells in each. A chunk keeps at most two worlds; a third one (a corner where three worlds meet)
-    /// only loses interest priority there, its cells are still scanned with the chunk.
+    /// worlds with cells in each. Two priority slots are enough for most chunks. Keep the extra worlds
+    /// at corners too: a pause or a swap must consider every world whose cells would be scanned.
     /// </summary>
     public sealed class ChunkWorldMap
     {
@@ -136,6 +136,7 @@ namespace Shared.Sync
         public readonly int Count;
         private readonly short[] _worldA;
         private readonly short[] _worldB;
+        private readonly List<int>[] _extra;
 
         public ChunkWorldMap(int gridWidth, int gridHeight)
         {
@@ -147,6 +148,7 @@ namespace Shared.Sync
             Count = ChunksPerRow * ChunkRows;
             _worldA = new short[Count];
             _worldB = new short[Count];
+            _extra = new List<int>[Count];
             for (int i = 0; i < Count; i++) { _worldA[i] = NoWorld; _worldB[i] = NoWorld; }
         }
 
@@ -156,6 +158,7 @@ namespace Shared.Sync
         public void Clear()
         {
             for (int i = 0; i < Count; i++) { _worldA[i] = NoWorld; _worldB[i] = NoWorld; }
+            Array.Clear(_extra, 0, Count);
         }
 
         /// <summary>Records that <paramref name="world"/> (0..254; others are "no world") has a cell in that cell's chunk.</summary>
@@ -166,9 +169,19 @@ namespace Shared.Sync
             if (_worldA[chunk] == world || _worldB[chunk] == world) return;
             if (_worldA[chunk] == NoWorld) _worldA[chunk] = (short)world;
             else if (_worldB[chunk] == NoWorld) _worldB[chunk] = (short)world;
+            else
+            {
+                var extra = _extra[chunk] ??= new List<int>(2);
+                if (!extra.Contains(world)) extra.Add(world);
+            }
         }
 
+        /// <summary>The two priority slots used by the viewport scheduler.</summary>
         public bool Contains(int chunk, int world) => world >= 0 && (_worldA[chunk] == world || _worldB[chunk] == world);
+
+        public bool Covers(int chunk, int world) => Contains(chunk, world) || _extra[chunk]?.Contains(world) == true;
+
+        public IReadOnlyList<int> AdditionalWorlds(int chunk) => (IReadOnlyList<int>)_extra[chunk] ?? Array.Empty<int>();
 
         public int PrimaryWorld(int chunk) => _worldA[chunk];
 
@@ -292,7 +305,7 @@ namespace Shared.Sync
             if (worldId < 0) return;
             for (int chunk = 0; chunk < _map.Count; chunk++)
             {
-                if (_map.Contains(chunk, worldId) && _nextDue[chunk] > now)
+                if (_map.Covers(chunk, worldId) && _nextDue[chunk] > now)
                     _nextDue[chunk] = now;
             }
         }

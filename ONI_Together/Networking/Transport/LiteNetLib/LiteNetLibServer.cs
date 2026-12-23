@@ -109,8 +109,9 @@ namespace ONI_Together.Networking.Transport.Lan
             double now = MonotonicClock.Seconds;
             for (int i = 0; i < _loadingClients.Count; i++)
             {
-                if (_loadingClients[i].ClientId == clientId ||
-                    (!string.IsNullOrEmpty(resolvedName) && _loadingClients[i].PlayerName == resolvedName))
+                var pending = _loadingClients[i];
+                if (ReturnRosterRules.MatchesLoad(playerKey, pending.PlayerKey,
+                    pending.ClientId == clientId || (!string.IsNullOrEmpty(resolvedName) && pending.PlayerName == resolvedName)))
                 {
                     _loadingClients[i] = new LoadingClientEntry
                     {
@@ -134,10 +135,12 @@ namespace ONI_Together.Networking.Transport.Lan
 
         public override bool ConsumeReconnectFromLoad(ulong clientId, string playerName)
         {
+            ONI_Together.SharedUniverse.PlayerIdentityService.TryGetPlayerKey(clientId, out string playerKey);
             for (int i = 0; i < _loadingClients.Count; i++)
             {
-                if (_loadingClients[i].ClientId == clientId ||
-                    (!string.IsNullOrEmpty(playerName) && _loadingClients[i].PlayerName == playerName))
+                var pending = _loadingClients[i];
+                if (ReturnRosterRules.MatchesLoad(playerKey, pending.PlayerKey,
+                    pending.ClientId == clientId || (!string.IsNullOrEmpty(playerName) && pending.PlayerName == playerName)))
                 {
                     _loadingClients.RemoveAt(i);
                     return true;
@@ -149,7 +152,8 @@ namespace ONI_Together.Networking.Transport.Lan
             // Consume the oldest pending entry whose previous client ID is no longer connected.
             for (int i = 0; i < _loadingClients.Count; i++)
             {
-                if (!MultiplayerSession.ConnectedPlayers.ContainsKey(_loadingClients[i].ClientId))
+                if (!PlayerKey.IsPersistent(playerKey) && !PlayerKey.IsPersistent(_loadingClients[i].PlayerKey)
+                    && !MultiplayerSession.ConnectedPlayers.ContainsKey(_loadingClients[i].ClientId))
                 {
                     _loadingClients.RemoveAt(i);
                     return true;
@@ -189,7 +193,7 @@ namespace ONI_Together.Networking.Transport.Lan
                 {
                     var expired = _loadingClients[i];
                     DebugConsole.LogWarning($"[LiteNetLibServer] Timed out waiting for loading client '{expired.PlayerName}' to reconnect ({timeoutSeconds:F0}s).");
-                    JoinReplayManager.MarkFallbackRequired(expired.ClientId, null, expired.PlayerName, "loading-timeout");
+                    JoinReplayManager.MarkFallbackRequired(expired.ClientId, expired.PlayerKey, expired.PlayerName, "loading-timeout");
                     ReturningPlayers.TimedOut(expired.PlayerKey, expired.PlayerName);
                     _loadingClients.RemoveAt(i);
                     removedAny = true;
@@ -535,9 +539,10 @@ namespace ONI_Together.Networking.Transport.Lan
         {
             if (player != null && player.readyState == ClientReadyState.Loading)
                 return true;
+            ONI_Together.SharedUniverse.PlayerIdentityService.TryGetPlayerKey(clientId, out string key);
             for (int i = 0; i < _loadingClients.Count; i++)
             {
-                if (_loadingClients[i].ClientId == clientId)
+                if (ReturnRosterRules.MatchesLoad(key, _loadingClients[i].PlayerKey, _loadingClients[i].ClientId == clientId))
                     return true;
             }
             return false;
@@ -846,9 +851,10 @@ namespace ONI_Together.Networking.Transport.Lan
                 _peersByClientId.Remove(clientId);
                 _clientIdByPeerId.Remove(peer.Id);
                 ClientList.Remove(clientId);
+                ONI_Together.SharedUniverse.PlayerIdentityService.TryGetPlayerKey(clientId, out string key);
                 for (int i = _loadingClients.Count - 1; i >= 0; i--)
                 {
-                    if (_loadingClients[i].ClientId == clientId)
+                    if (ReturnRosterRules.MatchesLoad(key, _loadingClients[i].PlayerKey, _loadingClients[i].ClientId == clientId))
                         _loadingClients.RemoveAt(i);
                 }
                 _tcpTransfer?.CancelTransfer(clientId);

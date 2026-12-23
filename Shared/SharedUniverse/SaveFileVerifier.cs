@@ -83,7 +83,15 @@ namespace Shared.SharedUniverse
             long bodyLength = length - bodyStart;
             if (bodyLength <= 0)
                 return "no colony data after the header";
-            return compression == 0 ? string.Empty : CheckZlibBody(s, bodyStart, bodyLength);
+            if (compression != 0)
+                return CheckZlibBody(s, bodyStart, bodyLength);
+
+            // U60 SaveLoader.Save(BinaryWriter) starts with WriteKleiString("world").
+            // A damaged compression flag must not let a zlib body bypass all checks.
+            if (bodyLength < 9 + SimSaveSection.HeaderSize + 16 || r.ReadInt32() != 5 ||
+                Encoding.UTF8.GetString(r.ReadBytes(5)) != "world")
+                return "invalid uncompressed colony header";
+            return string.Empty; // Raw saves have no checksum.
         }
 
         private static string CheckZlibBody(Stream s, long start, long length)

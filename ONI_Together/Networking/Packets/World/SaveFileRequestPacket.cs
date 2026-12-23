@@ -38,7 +38,7 @@ namespace ONI_Together.Networking.Packets.World
 		private static readonly List<ulong> _coalescedRequesters = new List<ulong>();
 		private static readonly List<ulong> _pendingStandardPauseRequesters = new List<ulong>();
 		// Joiners whose save waits for the end of a live world rollback.
-		private static readonly HashSet<ulong> _waitingForSwap = new HashSet<ulong>();
+		private static readonly HashSet<MultiplayerPlayer> _waitingForSwap = new HashSet<MultiplayerPlayer>();
 
 		public static bool IsSnapshotInProgress => _snapshotInProgress;
 
@@ -50,23 +50,32 @@ namespace ONI_Together.Networking.Packets.World
 		{
 			if (!LiveWorldSwapService.SavesBlocked)
 				return false;
-			if (_waitingForSwap.Add(requester))
+			var player = MultiplayerSession.GetPlayer(requester);
+			if (player != null && _waitingForSwap.Add(player))
 			{
 				DebugConsole.Log($"[SaveFileRequest] The save for {requester} waits for the end of a live world rollback.");
-				CoroutineRunner.RunOne(SendAfterSwap(requester, sendLater));
+				CoroutineRunner.RunOne(SendAfterSwap(player, sendLater));
 			}
 			return true;
 		}
 
-		private static IEnumerator SendAfterSwap(ulong requester, System.Action send)
+		private static IEnumerator SendAfterSwap(MultiplayerPlayer player, System.Action send)
 		{
-			while (LiveWorldSwapService.SavesBlocked && MultiplayerSession.IsHostInSession && MultiplayerSession.ConnectedPlayers.ContainsKey(requester))
+			ulong requester = player.PlayerId;
+			while (LiveWorldSwapService.SavesBlocked && MultiplayerSession.IsHostInSession && _waitingForSwap.Contains(player))
 				yield return null;
-			_waitingForSwap.Remove(requester);
-			if (MultiplayerSession.IsHostInSession && MultiplayerSession.ConnectedPlayers.ContainsKey(requester))
+			if (_waitingForSwap.Remove(player) && MultiplayerSession.IsHostInSession
+				&& ReferenceEquals(MultiplayerSession.GetPlayer(requester), player))
 				send();
 			else
 				DebugConsole.Log($"[SaveFileRequest] {requester} left before its save could be taken.");
+		}
+
+		internal static void ForgetPlayer(ulong id)
+		{
+			_waitingForSwap.Remove(MultiplayerSession.GetPlayer(id));
+			_coalescedRequesters.Remove(id);
+			_pendingStandardPauseRequesters.Remove(id);
 		}
 
 		/// <summary>Clears any in-flight snapshot batch state across session teardown / QuickSL reload.</summary>
@@ -557,13 +566,18 @@ namespace ONI_Together.Networking.Packets.World
 			DebugConsole.Log($"[SaveFileRequest] Starting SECURE transfer of '{fileName}' ({Utils.FormatBytes(data.Length)}) to {steamID} in {totalChunks} chunks.");
 
 			// SUA IDEIA: Registra transferência no manager para rastrear ACKs
-			string transferId = fileName.Replace(" ", "_").Replace(".sav", "");
+			// A retry can have the same filename and length but different contents. The client
+			// and the ACK table already distinguish transfers by this opaque string.
+			string transferId = Guid.NewGuid().ToString("N");
+			SaveFileTransferManager.ForgetPlayer(steamID);
 			SaveFileTransferManager.StartTransfer(steamID, transferId, fileName, data, chunkSize);
 
 			int consecutiveSendFailures = 0;
 			const int maxConsecutiveSendFailures = 600;
 			for (int offset = 0; offset < data.Length; /* increments manually */)
 			{
+				if (!SaveFileTransferManager.IsCurrent(steamID, transferId))
+					yield break; // superseded or disconnected; do not send into a reused LAN slot
 				if (!MultiplayerSession.IsHost || !MultiplayerSession.ConnectedPlayers.ContainsKey(steamID))
 				{
 					double abortSec = Math.Max(0.001, streamSw.Elapsed.TotalSeconds);
@@ -607,7 +621,7 @@ namespace ONI_Together.Networking.Packets.World
 				var securePacket = new SecureTransferPacket
 				{
 					SequenceNumber = offset / chunkSize,  // Calculate chunk index from offset
-					TransferId = fileName.Replace(" ", "_").Replace(".sav", ""),
+					TransferId = transferId,
 					PayloadBytes = SecureTransferPacket.SerializeSaveFileChunk(chunkPacket)
 				};
 

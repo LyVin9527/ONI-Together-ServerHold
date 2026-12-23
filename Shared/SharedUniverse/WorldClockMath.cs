@@ -15,6 +15,10 @@ namespace Shared.SharedUniverse
         public const double SecondsPerBlock = SecondsPerCycle / BlocksPerCycle;
         public const float NightStartPct = 0.875f;
 
+        /// <summary>A flying interior reads the global clock (-1), but its own pause still stops its crew's ticks.</summary>
+        public static bool ReceivesTick(int ownerClock, int tickingClock, bool ownerPaused)
+            => !ownerPaused && ownerClock == tickingClock;
+
         private static double Clean(double activeSeconds)
             => double.IsNaN(activeSeconds) || double.IsInfinity(activeSeconds) || activeSeconds < 0.0 ? 0.0 : activeSeconds;
 

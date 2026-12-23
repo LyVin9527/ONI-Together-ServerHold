@@ -11,13 +11,26 @@ internal static class AuditBatch2Tests
     public static readonly (string Name, System.Action Run)[] All =
     {
         ("AUD2 S3-14: players who do not come back from a reload are found once the time to load is over", NoShowsAfterTheTimeout),
+        ("AUD2 S3-14: reused slots and duplicate names cannot consume another player's load", ReusedLoadingSlot),
         ("AUD2 S3-08: resume all leaves the planets a rollback still holds", ResumableIsPausedMinusLocked),
         ("AUD2 S3-07: a shower on its way keeps its distance over a pause", ShowerKeepsItsDistance),
         ("AUD2 S4-01: a paused pipe cell goes out once, reliably, and never by the periodic refresh", PausedPipeCells),
+        ("AUD2 S4-01: conduit pause transitions distinguish every U60 world id", PausedPipeWorlds),
         ("AUD2 S3-05: a rocket in flight stops with the player it belongs to and flies on with their planet", FlyingInteriors),
         ("AUD2 S3-11: ending the session resumes a pause once; the next session does not count it again", SessionEndSettlesPauses),
         ("AUD2 S3-12: a stamp read from the save late is moved by all the time owed, never into the future", LateStampShift),
     };
+
+    private static void ReusedLoadingSlot()
+    {
+        const string a = "guid:11111111111111111111111111111111", b = "guid:22222222222222222222222222222222";
+        AssertTrue(!ReturnRosterRules.MatchesLoad(a, b, legacyMatch: true));
+        AssertTrue(ReturnRosterRules.MatchesLoad(a, a, legacyMatch: false));
+        AssertTrue(!ReturnRosterRules.MatchesLoad("conn:12", b, legacyMatch: true));
+        AssertTrue(ReturnRosterRules.MatchesLoad("conn:12", "conn:4", legacyMatch: true));
+        AssertTrue(ReturnRosterRules.MatchesLoad(null, a, legacyMatch: true));
+        AssertTrue(!ReturnRosterRules.MatchesLoad(null, a, legacyMatch: false));
+    }
 
     private static void NoShowsAfterTheTimeout()
     {
@@ -63,6 +76,21 @@ internal static class AuditBatch2Tests
         // Two pauses (or a save in the middle of one) add up.
         AssertNear(WorldTimelineShiftRules.ShiftCycleStamp(start, 900.0),
             WorldTimelineShiftRules.ShiftCycleStamp(WorldTimelineShiftRules.ShiftCycleStamp(start, 600.0), 300.0), 1e-9);
+    }
+
+    private static void PausedPipeWorlds()
+    {
+        var seen = new HashSet<(ulong, ulong, ulong, ulong)>();
+        for (int id = 0; id < 255; id++)
+        {
+            var mask = ConduitPausedCellRules.MarkPaused(default, id);
+            AssertTrue(seen.Add(mask));
+            AssertTrue(mask == ConduitPausedCellRules.MarkPaused(mask, id));
+            AssertTrue(mask == ConduitPausedCellRules.MarkPaused(mask, 255));
+        }
+        AssertTrue(!seen.Contains(default));
+        var low = ConduitPausedCellRules.MarkPaused(default, 0);
+        AssertTrue(low != ConduitPausedCellRules.MarkPaused(low, 64));
     }
 
     private static void PausedPipeCells()

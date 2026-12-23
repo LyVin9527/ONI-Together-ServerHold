@@ -23,6 +23,7 @@ namespace ONI_Together.SharedUniverse
 			SolidTransferArm_BatchUpdate_Patch.ClearBuffer();
 			StructureTemperatureComponents_Sim200ms_Patch.ClearBuffer();
 			DiseaseContainers_Sim200ms_Patch.ClearBuffer();
+			LogicCircuitManager_Refresh_Patch.ClearBuffer();
 		}
 
 		// ---- 1. Native C++ SimDLL activeRegions gating (freezes gases/liquids/heat/phase/disease/rad/7 SimComponents) ----
@@ -101,11 +102,19 @@ namespace ONI_Together.SharedUniverse
 
 		// ---- 2b. Sliced updaters: one scene-wide component runs every object of its kind, so the object itself is asked ----
 
-		/// <summary>A drowning critter's countdown (PressureVulnerable and TemperatureVulnerable only re-check their cell).</summary>
+		/// <summary>A drowning critter's countdown.</summary>
 		[HarmonyPatch(typeof(DrowningMonitor), nameof(DrowningMonitor.SlicedSim1000ms))]
 		internal static class DrowningMonitor_SlicedSim1000ms_Patch
 		{
 			private static bool Prefix(DrowningMonitor __instance) =>
+				!WorldTimelineService.HasAnyPausedWorld || !WorldTimelineService.IsComponentPaused(__instance);
+		}
+
+		// Even in an unchanged cell U60 blends pressure and safe_element on every sample.
+		[HarmonyPatch(typeof(PressureVulnerable), nameof(PressureVulnerable.SlicedSim1000ms))]
+		internal static class PressureVulnerable_SlicedSim1000ms_Patch
+		{
+			private static bool Prefix(PressureVulnerable __instance) =>
 				!WorldTimelineService.HasAnyPausedWorld || !WorldTimelineService.IsComponentPaused(__instance);
 		}
 
@@ -928,6 +937,19 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
+		// Launch and landing change the inherited pause without changing the subscribers
+		// or the timeline. Do not wait for the periodic refresh to notice.
+		[HarmonyPatch(typeof(WorldContainer), nameof(WorldContainer.SetParentIdx))]
+		internal static class WorldContainer_SetParentIdx_Patch
+		{
+			private static void Postfix()
+			{
+				LogicCircuitManager_Refresh_Patch.ClearBuffer();
+				// HomeWorldOf now resolves a different policy owner without any change to claims or world count.
+				PlayerDefaultsState.Instance?.InvalidateWorldCache();
+			}
+		}
+
 		[HarmonyPatch(typeof(LogicCircuitManager), "Refresh")]
 		internal static class LogicCircuitManager_Refresh_Patch
 		{
@@ -938,12 +960,22 @@ namespace ONI_Together.SharedUniverse
 			private static int _pauseVersion;
 			private static float _madeAt;
 
+			internal static void ClearBuffer()
+			{
+				_all = null;
+				_running = null;
+			}
+
 			private static void Prefix(LogicCircuitManager __instance, out System.Action __state)
 			{
 				__state = null;
 				var all = __instance?.onLogicTick;
 				if (!WorldTimelineService.HasAnyPausedWorld || all == null)
+				{
+					if (_all != null)
+						ClearBuffer();
 					return;
+				}
 				if (!ReferenceEquals(all, _all) || _pauseVersion != WorldTimelineService.PauseVersion || Time.unscaledTime - _madeAt > 1f)
 				{
 					_all = all;

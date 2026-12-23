@@ -188,6 +188,7 @@ namespace ONI_Together.Networking
 			ONI_Together.Misc.World.SaveChunkAssembler.Clear();
 			SaveFileTransferManager.Clear();
 			ONI_Together.Networking.Packets.World.SaveFileRequestPacket.ResetOnSessionClear();
+			ONI_Together.Networking.Synchronization.ReliableBacklogGuard.Reset();
 			ONI_Together.ServerMode.JoinReplayManager.ClearAll();
 			ONI_Together.ServerMode.DedicatedCommandHandler.ClearPendingKicks();
 			ONI_Together.Networking.OxySync.Components.GameSpeedSyncer.ResetGovernance();
@@ -258,6 +259,10 @@ namespace ONI_Together.Networking
 				PacketSender.ForgetConnection(existing.Connection);
 			InterestGroupManager.ClearPlayer(id);
 			ONI_Together.SharedUniverse.PlayerIdentityService.OnConnectionClosed(id);
+			ONI_Together.SharedUniverse.LiveWorldSwapService.ForgetPlayer(id);
+			ONI_Together.Networking.Packets.World.SaveFileRequestPacket.ForgetPlayer(id);
+			ONI_Together.Networking.Synchronization.ReliableBacklogGuard.ForgetPlayer(id);
+			ONI_Together.Networking.Synchronization.LogicTickBundleSync.ForgetPlayer(id);
 			ONI_Together.Networking.Synchronization.WorldViewRegistry.Forget(id);
 			ONI_Together.Networking.OxySync.DupeWorldInterest.ForgetPlayer(id);
 			ONI_Together.Networking.Components.WorldStateSyncer.Instance?.ForgetPlayer(id);

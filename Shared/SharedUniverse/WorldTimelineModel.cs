@@ -426,8 +426,8 @@ namespace Shared.SharedUniverse
         }
 
         /// <summary>
-        /// Whether an object stands somewhere on a planet. All that is nowhere (planets, what flies on the star map, the proxies of
-        /// duplicants with the clothes they wear, the game's managers) sits at the origin and has to be asked what it belongs to.
+        /// Whether a position differs from the origin. This does not establish planet ownership:
+        /// SaveGame can be inside a planet and star map objects can have negative coordinates.
         /// </summary>
         public static bool StandsSomewhere(float x, float y) => x > 0.01f || x < -0.01f || y > 0.01f || y < -0.01f;
 

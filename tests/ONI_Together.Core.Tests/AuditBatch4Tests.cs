@@ -22,17 +22,23 @@ internal static class AuditBatch4Tests
         ("AUD4 S5-07: constants of the game are read from the running game", GameConstantsAreReadAtRuntime),
         ("AUD4 S5-12: other game builds are named once both are known", BuildNotice),
         ("AUD4 S2-10: the host can tell of every packet which planet it is about, or why it may pass", PacketsHaveAKnownPlanet),
+        ("AUD4 S2-10: global plant RPCs are routed by plant and branch cell during a swap", PlantSwapScope),
+        ("AUD S7-04: backup failure stops reload and disk join snapshots verify before replay", SaveFailureOrdering),
+        ("AUD S2-11: a reused LAN slot cannot inherit a pending snapshot, upload or logic baseline", TransferLifetime),
         ("AUD4 S2-11: a join replay remembers lanes, and events queue behind it until it is through", ReplayLanes),
         ("AUD4 S4-02: a loose item's removal takes the lane of its spawn, a stored item's that of the storage", RemovalLanes),
         ("AUD4 S4-03: an object that was let go early takes nothing from the next one with its NetId", LateCleanupLeavesTheNextAlone),
         ("AUD4 S4-05: a machine that flips is left alone, its neighbours are not", FlippingMachine),
+        ("AUD4 S4-05: a flipping machine still reconciles solid goods and genuine transfers", MixedStorage),
         ("AUD4 S4-06: no worn suit is taken off in the frame after a hang", NoSuitCheckAfterAHang),
         ("AUD4 S4-08: a client's own physics only gets time inside the steps of a rollback", NativeFrames),
         ("AUD4 S6-01: the server does not skip what cleans up", HeadlessKeepsCleaning),
         ("AUD4 S6-02: the same tile in the next frame is not made anew", TileVisualStays),
-        ("AUD4 S6-07: only what stands nowhere is asked what it belongs to", StandingSomewhere),
+        ("AUD4 S6-07: a position alone cannot bind a global manager or map entity to a planet", StandingSomewhere),
+        ("AUD4 S6-07: changing a rocket parent invalidates both logic and player defaults", RocketParentCaches),
         ("AUD4 S6-08: the health line shows private memory when it is known", PrivateMemoryInHealthLine),
         ("AUD4 S6-09: the pieces of a rollback keep to their share of the upload", UploadShare),
+        ("AUD4 S6-09: failed swap sends retry in order without blocking another client", RetrySwapPiece),
         ("AUD4 S6-10: a burst is waited out, a line that never catches up is not", BacklogNeedsPatience),
         ("AUD4 S6-11: progress bar keys are equal by value", ProgressKeys),
     };
@@ -192,6 +198,59 @@ internal static class AuditBatch4Tests
         throw new FileNotFoundException(relative);
     }
 
+    private static void PlantSwapScope()
+    {
+        string plants = File.ReadAllText(FindRepoFile(Path.Combine("ONI_Together", "Networking", "OxySync", "Components",
+            "Plants", "PlantLifecycleSyncer.cs")));
+        string swap = File.ReadAllText(FindRepoFile(Path.Combine("ONI_Together", "SharedUniverse", "LiveWorldSwapService.cs")));
+        foreach (string op in new[] { "Spawn", "Remove" })
+        {
+            AssertTrue(plants.Contains($"Rpc{op}Plant(int plantNetId, int receptacleNetId, int cell,"));
+            AssertTrue(plants.Contains($"Rpc{op}Branch(int branchNetId, int trunkNetId, int trunkCell, int branchCell,"));
+            AssertTrue(plants.Contains($"Hash32(nameof(Rpc{op}Plant))") && plants.Contains($"Hash32(nameof(Rpc{op}Branch))"));
+        }
+        AssertTrue(plants.Contains("Deserialize(args, PlantHeader)[2]") && plants.Contains("Deserialize(args, BranchHeader)[3]"));
+        int plant = swap.IndexOf("PlantLifecycleSyncer.TryGetPlantCell", StringComparison.Ordinal);
+        AssertTrue(plant >= 0 && plant < swap.IndexOf("IsClientPendingSwapForNetId(clientId, rpc.NetId)", StringComparison.Ordinal));
+        AssertTrue(swap.Contains("id.HasTag(GameTags.Plant)") && swap.Contains("!root.isSpawned"));
+    }
+
+    private static void SaveFailureOrdering()
+    {
+        string quick = File.ReadAllText(FindRepoFile(Path.Combine("ONI_Together", "ServerMode", "QuickCheckpointService.cs")));
+        int reload = quick.IndexOf("private static IEnumerator ReloadHostCoroutine(", StringComparison.Ordinal);
+        int validate = quick.IndexOf("VerifySaveFile(fullSrc", reload, StringComparison.Ordinal);
+        int backup = quick.IndexOf("SaveCheckpoint(QuickCheckpointKind.PreReload, silent: true, prune: false) == null", reload, StringComparison.Ordinal);
+        int replace = quick.IndexOf("VerifiedSave.MoveIntoPlace(", reload, StringComparison.Ordinal);
+        AssertTrue(validate >= reload && backup > validate && replace > backup);
+        AssertTrue(quick[backup..replace].Contains("throw new IOException("));
+        AssertTrue(quick.IndexOf("PruneAfter(fullSrc)", reload, StringComparison.Ordinal) > replace);
+
+        string helper = File.ReadAllText(FindRepoFile(Path.Combine("ONI_Together", "Misc", "World", "SaveHelper.cs")));
+        int disk = helper.IndexOf("public static byte[] CaptureIsolatedSaveBytes(", StringComparison.Ordinal);
+        int check = helper.IndexOf("VerifySaveBytes(data", disk, StringComparison.Ordinal);
+        AssertTrue(check > disk && check < helper.IndexOf("OnTransferSaveTaken(", disk, StringComparison.Ordinal));
+        AssertTrue(check < helper.IndexOf("onSerialized?.Invoke()", disk, StringComparison.Ordinal));
+        AssertTrue(helper.Contains("onSuccess(fileName, CaptureIsolatedSaveBytes("));
+    }
+
+    private static void TransferLifetime()
+    {
+        string root = Path.Combine("ONI_Together", "Networking");
+        string session = File.ReadAllText(FindRepoFile(Path.Combine(root, "MultiplayerSession.cs")));
+        foreach (string owner in new[] { "SaveFileRequestPacket", "LiveWorldSwapService", "ReliableBacklogGuard", "LogicTickBundleSync" })
+            AssertTrue(session.Contains(owner + ".ForgetPlayer(id)"));
+        string save = File.ReadAllText(FindRepoFile(Path.Combine(root, "Packets", "World", "SaveFileRequestPacket.cs")));
+        AssertTrue(save.Contains("ReferenceEquals(MultiplayerSession.GetPlayer(requester), player)"));
+        AssertTrue(save.Contains("_coalescedRequesters.Remove(id)") && save.Contains("_pendingStandardPauseRequesters.Remove(id)"));
+        AssertTrue(save.Contains("string transferId = Guid.NewGuid()") && save.Contains("TransferId = transferId,"));
+        AssertTrue(save.Contains("!SaveFileTransferManager.IsCurrent(steamID, transferId)"));
+        var peers = new LogicTickPeerSet();
+        peers.OnKeyframeSent(4);
+        peers.Classify(4, ready: false);
+        AssertTrue(peers.Classify(4, ready: true) == LogicTickTarget.Keyframe);
+    }
+
     private static void ReplayLanes()
     {
         var buffer = new JoinReplayBuffer(1024, maxAgeSeconds: 60.0, createdAtSeconds: 0.0);
@@ -261,6 +320,25 @@ internal static class AuditBatch4Tests
         AssertTrue(flipping.MayRequest(chunk, 301.0));
     }
 
+    private static void MixedStorage()
+    {
+        var update = new StorageStep(StorageStepKind.Update, 1, 1);
+        var drain = new StorageStep(StorageStepKind.Remove, -1, 0);
+        var refill = new StorageStep(StorageStepKind.Spawn, 0, -1);
+        var plan = new List<StorageStep> { drain, update, refill };
+        FlippingHolders.DeferFluidChurn(plan, h => h == 0, l => l == 0);
+        AssertEqual(1, plan.Count);
+        AssertTrue(plan[0].Kind == StorageStepKind.Update);
+        foreach (var other in new[] {
+            new StorageStep(StorageStepKind.Spawn, 2, -1), new StorageStep(StorageStepKind.Remove, -1, 2),
+            new StorageStep(StorageStepKind.MoveIn, 0, -1), new StorageStep(StorageStepKind.Adopt, 0, 1) })
+        {
+            plan = new List<StorageStep> { drain, other };
+            FlippingHolders.DeferFluidChurn(plan, h => h == 0, l => l == 0);
+            AssertEqual(2, plan.Count);
+        }
+    }
+
     private static void NoSuitCheckAfterAHang()
     {
         bool Runs(float frame) => SuitPhantomGuard.ShouldRunCheck(false, now: 120f, inGameSince: 0f, lastAnyHeardAt: 119.9f, lastSwapCompletedAt: -1f,
@@ -297,6 +375,31 @@ internal static class AuditBatch4Tests
     {
         AssertTrue(!WorldTimelineModel.StandsSomewhere(0f, 0f));
         AssertTrue(WorldTimelineModel.StandsSomewhere(120.5f, 3f) && WorldTimelineModel.StandsSomewhere(0f, 12f) && WorldTimelineModel.StandsSomewhere(-1f, -1f));
+        AssertTrue(WorldTimelineModel.StandsSomewhere(119.5f, 205f)); // SaveGame in w0
+        AssertTrue(WorldTimelineModel.StandsSomewhere(-1f, 0f)); // star map
+
+        // The Unity entry point is not linked into Core.Tests. Guard the actual order, not a copy of the resolver.
+        string source = File.ReadAllText(FindRepoFile(Path.Combine("ONI_Together", "SharedUniverse", "WorldTimelineService.cs")));
+        int start = source.IndexOf("public static int TryResolveGameObjectWorldId(", StringComparison.Ordinal);
+        int end = source.IndexOf("public static bool IsComponentPaused(", start, StringComparison.Ordinal);
+        string resolver = source[start..end];
+        AssertTrue(source[..start].Contains("ReferenceEquals(go, SaveGame.Instance.gameObject)"));
+        int global = resolver.IndexOf("IsGlobalManagerObject(go)", StringComparison.Ordinal);
+        AssertTrue(global >= 0 && global < resolver.IndexOf("go.GetMyWorldId()", StringComparison.Ordinal));
+        AssertTrue(!resolver.Contains("Grid.PosToCell") && !resolver.Contains("StandsSomewhere"));
+        AssertTrue(resolver.Contains("RectTransform") && resolver.Contains("eq.isEquipped"));
+        AssertTrue(resolver.IndexOf("TryGetComponent<WorldContainer>", StringComparison.Ordinal) <
+            resolver.IndexOf("TryGetComponent<ClusterGridEntity>", StringComparison.Ordinal));
+    }
+
+    private static void RocketParentCaches()
+    {
+        string source = File.ReadAllText(FindRepoFile(Path.Combine("ONI_Together", "SharedUniverse", "WorldTimelineSimPatches.cs")));
+        int start = source.IndexOf("nameof(WorldContainer.SetParentIdx)", StringComparison.Ordinal);
+        int end = source.IndexOf("[HarmonyPatch(", start, StringComparison.Ordinal);
+        AssertTrue(source[start..end].Contains("LogicCircuitManager_Refresh_Patch.ClearBuffer()"));
+        AssertTrue(source[start..end].Contains("PlayerDefaultsState.Instance?.InvalidateWorldCache()"));
+        AssertTrue(source.Contains("nameof(PressureVulnerable.SlicedSim1000ms)"));
     }
 
     private static void PrivateMemoryInHealthLine()
@@ -331,6 +434,26 @@ internal static class AuditBatch4Tests
         while (!lonely.Done)
             lonely.Frame(0.0, (client, index) => client == 0 ? -1 : index); // client 0 is gone, the other one still gets all
         AssertEqual(SwapUploadSchedule.MinBytesPerSecond, SwapUploadSchedule.RateFor(0));
+    }
+
+    private static void RetrySwapPiece()
+    {
+        var schedule = new SwapUploadSchedule(3, new[] { false, false }, 500 * 1024, 0);
+        var first = new List<int>();
+        var other = new List<int>();
+        int Send(int client, int index)
+        {
+            (client == 0 ? first : other).Add(index);
+            return client == 0 && first.Count == 2 ? SwapUploadSchedule.RetryNextFrame : 32 * 1024;
+        }
+        schedule.Frame(0, Send);
+        AssertTrue(!schedule.Done);
+        AssertEqual("0,1", string.Join(",", first));
+        AssertEqual("0,1,2", string.Join(",", other));
+        schedule.Frame(0.1, Send);
+        AssertTrue(schedule.Done);
+        AssertEqual("0,1,1,2", string.Join(",", first));
+        AssertEqual(3, other.Count);
     }
 
     private static void BacklogNeedsPatience()

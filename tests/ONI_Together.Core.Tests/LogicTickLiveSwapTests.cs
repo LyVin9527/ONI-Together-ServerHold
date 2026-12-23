@@ -13,6 +13,7 @@ static class LogicTickLiveSwapTests
     {
         ("logic tick live swap: the client forgets the swapped world's host values and door stamps, other worlds keep theirs", ClientForgetsSwappedWorld),
         ("logic tick live swap: the host re-keys a client after its swap ACK; the keyframe restores the values, late deltas stay dropped", HostResendsKeyframe),
+        ("logic tick live swap: a paused keyframe replaces stale green, includes restored red and preserves resume", PausedKeyframe),
         ("logic tick peers: not ready, a failed delta and a disconnect all lead to a keyframe; ACKs of unsynced clients count once", PeerSetTransitions),
     };
 
@@ -87,6 +88,34 @@ static class LogicTickLiveSwapTests
         Check(late == 0 && replayer.LateTicks == 1, "a delta older than the keyframe is late");
         Check(replayer.TryGetHostValue(a1, out int vl) && vl == 0, "the late delta did not overwrite the keyframe value");
         Check(Replay(replayer, false, 24, new LogicTickEntry(a1, 1)) == 1 && replayer.TryGetHostValue(a1, out int vn) && vn == 1, "the next delta applies");
+    }
+
+    static void PausedKeyframe()
+    {
+        int red = Cell(1, 1), removed = Cell(2, 1), restored = Cell(3, 1), other = Cell(80, 1);
+        var host = new LogicTickCollector<object>();
+        var sender = new object();
+        host.BeginTick(1);
+        host.Observe(sender, 1, _ => red);
+        host.Observe(new object(), 1, _ => removed);
+        host.Observe(new object(), 1, _ => other);
+        host.EndTick();
+        host.ClearFrame();
+        var client = new LogicTickReplayer();
+        var entries = new List<LogicTickEntry>();
+        host.Snapshot(entries);
+        Replay(client, true, 1, entries.ToArray());
+
+        host.Snapshot(entries, InWorldA, new[] { new LogicTickEntry(restored, 0), new LogicTickEntry(red, 0) });
+        Check(entries.Count == 3 && entries[0].Cell == red && entries[1].Cell == restored && entries[2].Cell == other,
+            "the full sender table is sorted and unique");
+        Replay(client, true, 2, entries.ToArray());
+        Check(client.HostValues[red] == 0 && client.HostValues[restored] == 0 && client.HostValues[other] == 1,
+            "the restored values win, including zero");
+        Check(!client.TryGetHostValue(removed, out _) && host.FrameTicks.Count == 0, "no stale port or paused delta");
+        host.BeginTick(3);
+        Check(host.Observe(sender, 1, _ => red), "resume reasserts a value equal to the pre-pause baseline");
+        host.EndTick();
     }
 
     static void PeerSetTransitions()

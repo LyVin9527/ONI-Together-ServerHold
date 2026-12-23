@@ -104,7 +104,7 @@ namespace ONI_Together.Networking.Synchronization
                 else
                 {
                     int chunk = cy * _map.ChunksPerRow + cx;
-                    if (cx < _map.ChunksPerRow && chunk >= 0 && chunk < _map.Count && _map.Contains(chunk, world)
+                    if (cx < _map.ChunksPerRow && chunk >= 0 && chunk < _map.Count && _map.Covers(chunk, world)
                         && kv.Value.Resync.Tracker.Enqueue(chunk, world, CellResyncReason.Manual, now)) { queued++; kv.Value.Resync.Queued++; }
                 }
             }

@@ -21,6 +21,7 @@ internal static class WorldClockTests
 		("world clock: a client closes small errors smoothly and snaps big ones and pause changes", ClientBlend),
 		("world clock: crossings fire NewDay, Nighttime and NewBlock once per boundary", Crossings),
 		("world clock: a paused planet's day stands still while the others run", PausedWorldStandsStill),
+		("world clock: a frozen crew misses global hours and NewDay without freezing other flights", FrozenFlight),
 		("world clock: the model migration aligns every planet once and keeps cycles", ModelAlign),
 	};
 
@@ -32,6 +33,18 @@ internal static class WorldClockTests
 
 	private static void Near(double expected, double actual, double eps, string what)
 		=> Expect(Math.Abs(expected - actual) <= eps, $"{what}: expected {expected}, got {actual}");
+
+	private static void FrozenFlight()
+	{
+		var model = new WorldTimelineModel();
+		model.FreezePlayerOffline(new[] { 0, 20 }, 590);
+		Expect(!WorldClockMath.ReceivesTick(-1, -1, model.IsWorldPaused(20)), "frozen flight");
+		Expect(WorldClockMath.ReceivesTick(-1, -1, model.IsWorldPaused(21)), "other flight on the same schedule");
+		Expect(!WorldClockMath.ReceivesTick(0, 0, model.IsWorldPaused(0)), "paused home");
+		Expect(!WorldClockMath.ReceivesTick(4, -1, false) && WorldClockMath.ReceivesTick(4, 4, false), "landed crew");
+		model.ResumeWorld(20, WorldPauseReason.Offline, 625, out _);
+		Expect(WorldClockMath.ReceivesTick(-1, -1, model.IsWorldPaused(20)), "flight resumed");
+	}
 
 	private static void Boundaries()
 	{
