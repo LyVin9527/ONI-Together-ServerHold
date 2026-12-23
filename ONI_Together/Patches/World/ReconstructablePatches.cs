@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using ONI_Together.Commands;
 using ONI_Together.DebugTools;
 using ONI_Together.Networking;
 using ONI_Together.Networking.Components;
@@ -21,6 +22,15 @@ namespace ONI_Together.Patches.World
 	internal static class ReconstructablePatches
 	{
 		internal static bool SuppressDeconstructBroadcast;
+
+		// HOST: replacement sites the game is about to place, (cell, building).
+		private static readonly HashSet<(int Cell, string PrefabId)> _expectedSites = new HashSet<(int Cell, string PrefabId)>();
+
+		public static void ResetOnLevelLoad() => _expectedSites.Clear();
+
+		/// <summary>HOST: a rollback of these planets dropped what the game had scheduled there, replacement sites included.</summary>
+		public static void ForgetSites(ICollection<int> worlds) =>
+			_expectedSites.RemoveWhere(site => Grid.IsValidCell(site.Cell) && worlds.Contains(Grid.WorldIdx[site.Cell]));
 
 		[HarmonyPatch(typeof(Reconstructable), nameof(Reconstructable.RequestReconstruct), new[] { typeof(Tag) })]
 		internal static class Reconstructable_RequestReconstruct_Patch
@@ -108,27 +118,15 @@ namespace ONI_Together.Patches.World
 		}
 
 		/// <summary>
-		/// Never schedule local reconstruction closures on clients; on the host capture live building metadata
-		/// before <c>Deconstructable.OnCompleteWork</c> destroys the wrapper and broadcast the replacement
-		/// <see cref="BuildPacket"/> on the next game tick once <c>BuildingDef.TryPlace</c> creates the site
-		/// (avoiding fragile compiler-generated <c>&lt;&gt;c__DisplayClass</c> field reflection).
+		/// Never schedule local reconstruction closures on clients. On the host the game's closure places the replacement site on
+		/// the next game tick (or when its paused planet runs again); <see cref="BuildingDef_TryPlace_ReplacementSitePatch"/>
+		/// then tells the clients.
 		/// </summary>
 		[HarmonyPatch(typeof(Reconstructable), nameof(Reconstructable.TryCommenceReconstruct))]
 		internal static class Reconstructable_TryCommenceReconstruct_ClientGuard
 		{
-			internal struct PendingInfo
+			static bool Prefix(Reconstructable __instance)
 			{
-				public bool Active;
-				public BuildingDef Def;
-				public int Cell;
-				public Orientation Orientation;
-				public Tag[] Elements;
-				public string FacadeId;
-			}
-
-			static bool Prefix(Reconstructable __instance, out PendingInfo __state)
-			{
-				__state = default;
 				if (MultiplayerSession.InActiveSession && MultiplayerSession.IsClient)
 					return false;
 
@@ -143,73 +141,42 @@ namespace ONI_Together.Patches.World
 						return true;
 
 					int cell = Grid.PosToCell(building.transform.position);
-					if (!Grid.IsValidCell(cell))
-						return true;
-
-					var tags = __instance.selectedElementsTags;
-					if (tags == null || tags.Length == 0)
-						return true;
-
-					var copyTags = new Tag[tags.Length];
-					System.Array.Copy(tags, copyTags, tags.Length);
-
-					__state = new PendingInfo
-					{
-						Active = true,
-						Def = building.Def,
-						Cell = cell,
-						Orientation = building.Orientation,
-						Elements = copyTags,
-						FacadeId = building.GetComponent<BuildingFacade>()?.CurrentFacade ?? "DEFAULT_FACADE",
-					};
+					if (Grid.IsValidCell(cell))
+						_expectedSites.Add((cell, building.Def.PrefabID));
 				}
 				catch (System.Exception ex)
 				{
-					DebugConsole.LogWarning($"[ReconstructablePatches] Failed to capture pending reconstruct: {ex.Message}");
+					DebugConsole.LogWarning($"[ReconstructablePatches] Failed to note a pending reconstruct: {ex.Message}");
 				}
 				return true;
 			}
+		}
 
-			static void Postfix(PendingInfo __state)
+		/// <summary>
+		/// The site as TryPlace returns it is complete: rotation, materials, facade and priority are set. Looking it up in the
+		/// grid afterwards missed everything that can be rotated (its cells are claimed in OnSpawn, a frame later) and all
+		/// bridges (their center cell never is), and those sites stayed invisible to the clients.
+		/// </summary>
+		[HarmonyPatch(typeof(BuildingDef), nameof(BuildingDef.TryPlace), new[] { typeof(GameObject), typeof(Vector3), typeof(Orientation), typeof(IList<Tag>), typeof(string), typeof(bool), typeof(int) })]
+		internal static class BuildingDef_TryPlace_ReplacementSitePatch
+		{
+			static void Postfix(BuildingDef __instance, Vector3 pos, GameObject __result)
 			{
-				if (!__state.Active || !MultiplayerSession.IsHostInSession || GameScheduler.Instance == null)
+				if (_expectedSites.Count == 0)
 					return;
-
-				var info = __state;
-				// FIFO ScheduleNextGameTick runs immediately after Klei's closure scheduled inside TryCommenceReconstruct.
-				GameScheduler.Instance.ScheduleNextGameTick("ReconstructBroadcast", _ =>
+				int cell = Grid.PosToCell(pos);
+				if (!_expectedSites.Remove((cell, __instance.PrefabID)) || !MultiplayerSession.IsHostInSession)
+					return;
+				var site = __result != null ? __result.GetComponent<Constructable>() : null;
+				if (site == null)
 				{
-					if (!MultiplayerSession.IsHostInSession || info.Def == null || !Grid.IsValidCell(info.Cell))
-						return;
-
-					ObjectLayer siteLayer = info.Def.ObjectLayer;
-					GameObject placedSite = Grid.Objects[info.Cell, (int)siteLayer];
-					if ((placedSite == null || placedSite.GetComponent<Constructable>() == null)
-						&& info.Def.ReplacementLayer != ObjectLayer.NumLayers)
-					{
-						siteLayer = info.Def.ReplacementLayer;
-						placedSite = Grid.Objects[info.Cell, (int)siteLayer];
-					}
-					if ((placedSite == null || placedSite.GetComponent<Constructable>() == null)
-						&& info.Def.TileLayer != ObjectLayer.NumLayers)
-					{
-						siteLayer = info.Def.TileLayer;
-						placedSite = Grid.Objects[info.Cell, (int)siteLayer];
-					}
-					if (placedSite == null || placedSite.GetComponent<Constructable>() == null)
-						return;
-
-					var packet = new BuildPacket(
-						info.Def.PrefabID,
-						info.Cell,
-						info.Orientation,
-						info.Elements,
-						info.Def.ObjectLayer,
-						instantBuild: false,
-						facadeID: info.FacadeId);
-					PacketSender.SendToAllClients(packet);
-					DebugConsole.Log($"[ReconstructablePatches] Host broadcast replacement BuildPacket for {info.Def.PrefabID} at cell {info.Cell} (layer={siteLayer})");
-				});
+					DebugConsole.LogWarning($"[ReconstructablePatches] No replacement site for {__instance.PrefabID} at {cell}: the place is not free.");
+					return;
+				}
+				var order = SiteOrder.Of(site);
+				PacketSender.SendToAllClients(new BuildPacket(order.PrefabId, cell, order.Orientation, order.Tags(), __instance.ObjectLayer,
+					facadeID: order.Facade, priority: order.Priority));
+				DebugConsole.Log($"[ReconstructablePatches] Host broadcast replacement site {order.PrefabId} at {cell} ({order.Orientation}, priority {order.Priority.priority_value})");
 			}
 		}
 	}

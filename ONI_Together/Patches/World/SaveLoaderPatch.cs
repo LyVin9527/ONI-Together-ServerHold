@@ -13,9 +13,31 @@ namespace ONI_Together.Patches.World
 	[HarmonyPatch]
 	public static class SaveLoaderPatch
 	{
+		/// <summary>What SaveLoader.OnSpawn started with: the save it was asked for (it clears the path on a failure) and the host flag.</summary>
+		public struct LoadAttempt
+		{
+			public string SavePath;
+			public bool WillHost;
+		}
+
+		// The running SaveLoader.OnSpawn's attempt, for the worldgen fallback it calls inside.
+		private static LoadAttempt _attempt;
+
+		[HarmonyPrefix]
+		[HarmonyPatch(typeof(SaveLoader), nameof(SaveLoader.OnSpawn))]
+		public static void Prefix_OnSpawn(out LoadAttempt __state)
+		{
+			__state = new LoadAttempt
+			{
+				SavePath = SaveLoader.GetActiveSaveFilePath(),
+				WillHost = MultiplayerSession.ShouldHostAfterLoad,
+			};
+			_attempt = __state;
+		}
+
 		[HarmonyPrefix]
 		[HarmonyPatch(typeof(SaveLoader), nameof(SaveLoader.LoadFromWorldGen))]
-		public static bool Prefix_LoadFromWorldGen(ref bool __result)
+		public static bool Prefix_LoadFromWorldGen(SaveLoader __instance, ref bool __result)
 		{
 			using var _ = Profiler.Scope();
 
@@ -28,6 +50,22 @@ namespace ONI_Together.Patches.World
 				__result = false;
 				DebugConsole.LogError("[Multiplayer] Host save failed to load; skipping worldgen fallback.");
 				SaveHelper.QueueLoadError(ONI_Together.STRINGS.UI.MP_OVERLAY.CLIENT.SAVE_LOAD_FAILED);
+				return false;
+			}
+
+			// The same for a host or dedicated server whose save is damaged: it must not open an unrelated leftover map to its
+			// players. OnSpawn goes back to the main menu and HostLoadRecovery loads the colony's next usable save.
+			// Not saveFileCorrupt: that stays false when the file could not even be opened (in use, read-only, gone). A new
+			// game clears the active path before it generates its world (WorldGenScreen), so a path here means a save.
+			if (Shared.SharedUniverse.SaveLoadRecoveryRules.ShouldBlockWorldGenFallback(
+				saveWasRequested: !string.IsNullOrEmpty(_attempt.SavePath),
+				loadFailed: !__instance.loadedFromSave,
+				isClientLoad: false,
+				willHost: _attempt.WillHost,
+				isDedicated: ONI_Together.ServerMode.DedicatedServerConfig.IsDedicatedProcess))
+			{
+				__result = false;
+				DebugConsole.LogError($"[Multiplayer] '{_attempt.SavePath}' failed to load; skipping the worldgen fallback.");
 				return false;
 			}
 
@@ -63,12 +101,23 @@ namespace ONI_Together.Patches.World
 
 		[HarmonyPostfix]
 		[HarmonyPatch(typeof(SaveLoader), nameof(SaveLoader.OnSpawn))]
-		public static void Postfix_OnSpawn()
+		public static void Postfix_OnSpawn(SaveLoader __instance, LoadAttempt __state)
 		{
 			using var _ = Profiler.Scope();
 
+			bool failed = !string.IsNullOrEmpty(__state.SavePath) && !__instance.loadedFromSave;
+			if (!failed)
+			{
+				ONI_Together.ServerMode.HostLoadRecovery.OnLoaded();
+			}
+			else if (!SaveHelper.IsLoadingMultiplayerSave
+				&& (__state.WillHost || ONI_Together.ServerMode.DedicatedServerConfig.IsDedicatedProcess))
+			{
+				ONI_Together.ServerMode.HostLoadRecovery.OnLoadFailed(__state.SavePath, __state.WillHost);
+			}
+
 			SaveHelper.ClearMultiplayerSaveLoad();
-			ONI_Together.ServerMode.QuickCheckpointService.OnWorldSpawned();
+			ONI_Together.ServerMode.QuickCheckpointService.OnWorldSpawned(loaded: !failed);
 		}
 
         [HarmonyPostfix]

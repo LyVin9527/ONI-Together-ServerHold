@@ -3,8 +3,8 @@
 # 身份说明（与 ONI_Together/ONI_Together.csproj 及 Directory.Build.targets 同步）：
 # - staticID: ONI_Together_ServerHold（独立于上游创意工坊 3630759126）
 # - AssemblyName 保持 ONI_Together（DLL 仍为 ONI_Together.dll，兼容现有存档与 Harmony 引用）
-# - 本地老玩家 mods/config/ONI_Together/player_key.txt 会在首次启动时自动复制迁移到
-#   mods/config/ONI_Together_ServerHold/player_key.txt（LocalPlayerKey.TryMigrateLegacyGuidKey）
+# - 设置与 LAN 身份键保存在 mods/config/ONI_Together/（按程序集名，不随 staticID 变），升级无需迁移；
+#   备份或换机请整目录拷贝，不要搬到 ONI_Together_ServerHold/
 # - ONI_Together/Updater/Updater.cs 已禁用对上游 3630759126 的更新查询
 #
 # 发布前合规红线：

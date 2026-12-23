@@ -43,7 +43,7 @@
 [h2]📦 安装与切换提醒[/h2]
 [list]
 [*] 订阅本条目之前，请先在 Mod 管理器关闭并移走本地开发版（mods/Dev/ONI_Together_dev）或上游原版（3630759126），切勿双开！
-[*] 若从旧开发版切换：本分支会在首次运行时自动将 mods/config/ONI_Together/player_key.txt 复制迁移至 mods/config/ONI_Together_ServerHold/player_key.txt，保留母星认领身份（PLib 设置可按需手动复制）。
+[*] 设置与 LAN 身份键保存在 mods/config/ONI_Together/（按程序集名，不随 staticID 变），升级无需迁移；备份或换机请整目录拷贝，不要搬到 ONI_Together_ServerHold/。
 [*] 建议联机时关闭已知冲突 Mod：Mod Updater、Build Over Plants、High Pressure Applications。
 [/list]
 
@@ -60,7 +60,7 @@
 Enhanced multiplayer fork based on Lyraedan/Oxygen_Not_Included_Together (v0.8.1 / Workshop 3630759126), built for trusted co-op and 7×24h dedicated servers.
 
 [b]staticID: ONI_Together_ServerHold | Protocol: 39 | Minimum Build: 764025 (tested on U60-764961) | APIVersion: 2[/b]
-⚠️ All hosts and clients must run the exact same build (Protocol 39) and matching DLCs. Upstream 3630759126 update checks are disabled, and legacy mods/config/ONI_Together/player_key.txt migrates automatically; do NOT enable alongside 3630759126!
+⚠️ All hosts and clients must run the exact same build (Protocol 39) and matching DLCs. Upstream 3630759126 update checks are disabled; settings and the LAN identity key stay in mods/config/ONI_Together/ (named after the assembly, not the staticID), nothing needs migrating. Do NOT enable alongside 3630759126!
 
 [h2]✨ Highlights[/h2]
 [list]
@@ -95,7 +95,7 @@ Upstream: Lyraedan/Oxygen_Not_Included_Together (Copyright © 2025–2026 Luke R
 完整技术细则请见仓库内 [`tools/release/steam_workshop/WORKSHOP_CHECKLIST.md`](../../tools/release/steam_workshop/WORKSHOP_CHECKLIST.md)。
 
 - [ ] **授权确认**：已取得上游作者 `Lyraedan` 对公开编译包/创意工坊条目的明确书面许可（遵守 [`LICENSE.md`](../../LICENSE.md)）。
-- [x] **`staticID` 决策**：已拍板方案 B（`staticID: ONI_Together_ServerHold`、`title: Oxygen Not Included Together (Server Hold)`，`AssemblyName` 保持 `ONI_Together.dll`，已禁用 `Updater.cs` 上游 `3630759126` 检查并支持 `player_key.txt` 自动迁移）。
+- [x] **`staticID` 决策**：已拍板方案 B（`staticID: ONI_Together_ServerHold`、`title: Oxygen Not Included Together (Server Hold)`，`AssemblyName` 保持 `ONI_Together.dll`，已禁用 `Updater.cs` 上游 `3630759126` 检查；设置与 `player_key.txt` 保持在 `mods/config/ONI_Together/`，无需迁移）。
 - [x] **路径脱敏重建验收**：`<Deterministic>true</Deterministic>` + `<PathMap>` 已在 clean 构建验收（`ONI_Together.dll` `8,379,904` B，SHA-256 `521db1d4f7db4d5aeb98fc13a47f59c449c51fb7d8a87326b85c05aa64a37f89`，444/444 路径映射 `/src/...`，0 构建机路径，单测 `783/783`，Cecil `AUDIT_ERRORS=0`）。
 - [ ] **白名单验收**：仅打包 `ONI_Together.dll`、`mod.yaml`、`mod_info.yaml`、`assets/{linux,mac,windows}/oni_mp_ui_assets`、`translations/{de,pl,zh}.po`、`worldgen/clusters/OniTogetherSharedUniverse*.yaml`（共 20 项）；确认 **0** 个 `.pdb`、`*.pot`、`.exe`、`.bat`、`.ps1`、`oni-moono`、Klei DLL 或第三方 QoL Mod。
 - [ ] **封面图检查**：使用原创预制封面 [`docs/assets/workshop-preview.png`](../assets/workshop-preview.png)（`1280×720` PNG，约 455 KB，≤ 1 MB）。

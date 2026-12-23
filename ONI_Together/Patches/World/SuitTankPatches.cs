@@ -53,11 +53,38 @@ namespace ONI_Together.Patches.World
 
             if (MultiplayerSession.IsClient)
             {
-                __result = false;
+                // The host takes the gas out; here the answer only tells whether there is air. A plain "no" made everybody in a
+                // suit hold their breath.
+                __result = !__instance.IsEmpty();
                 return false;
             }
 
             return __result;
+        }
+    }
+
+    /// <summary>The CO2 a duplicant breathes out comes from the host too, outside the suit and inside it.</summary>
+    [HarmonyPatch(typeof(SuitTank), nameof(SuitTank.ShouldEmitCO2))]
+    public static class SuitTank_ShouldEmitCO2_Patch
+    {
+        public static bool Prefix(ref bool __result)
+        {
+            if (!MultiplayerSession.IsClient)
+                return true;
+            __result = false;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(SuitTank), nameof(SuitTank.ShouldStoreCO2))]
+    public static class SuitTank_ShouldStoreCO2_Patch
+    {
+        public static bool Prefix(ref bool __result)
+        {
+            if (!MultiplayerSession.IsClient)
+                return true;
+            __result = false;
+            return false;
         }
     }
 }

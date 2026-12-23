@@ -99,6 +99,16 @@ namespace ONI_Together.SharedUniverse
 				!WorldTimelineService.HasAnyPausedWorld || !WorldTimelineService.IsObjectPaused(updater);
 		}
 
+		// ---- 2b. Sliced updaters: one scene-wide component runs every object of its kind, so the object itself is asked ----
+
+		/// <summary>A drowning critter's countdown (PressureVulnerable and TemperatureVulnerable only re-check their cell).</summary>
+		[HarmonyPatch(typeof(DrowningMonitor), nameof(DrowningMonitor.SlicedSim1000ms))]
+		internal static class DrowningMonitor_SlicedSim1000ms_Patch
+		{
+			private static bool Prefix(DrowningMonitor __instance) =>
+				!WorldTimelineService.HasAnyPausedWorld || !WorldTimelineService.IsComponentPaused(__instance);
+		}
+
 		// ---- 3. Non-generic Batch Updaters (AmountInstance, SolidTransferArm, ReachabilityMonitor, Rottable) ----
 
 		[HarmonyPatch(typeof(AmountInstance), nameof(AmountInstance.BatchUpdate))]
@@ -764,6 +774,44 @@ namespace ONI_Together.SharedUniverse
 
 		internal static class LogicCircuitPauseHelper
 		{
+			public static bool TryGetWorldId(LogicCircuitNetwork net, out int worldId)
+			{
+				worldId = -1;
+				if (net == null)
+					return false;
+				if (net.wireGroups != null)
+				{
+					for (int i = 0; i < net.wireGroups.Length; i++)
+					{
+						var grp = net.wireGroups[i];
+						if (grp != null && grp.Count > 0 && grp[0] != null)
+						{
+							worldId = grp[0].GetMyWorldId();
+							return worldId >= 0;
+						}
+					}
+				}
+				if (net.Senders != null && net.Senders.Count > 0 && net.Senders[0] != null)
+				{
+					int cell = net.Senders[0].GetLogicCell();
+					if (Grid.IsValidCell(cell))
+					{
+						byte w = Grid.WorldIdx[cell];
+						if (w != byte.MaxValue) { worldId = w; return true; }
+					}
+				}
+				if (net.Receivers != null && net.Receivers.Count > 0 && net.Receivers[0] != null)
+				{
+					int cell = net.Receivers[0].GetLogicCell();
+					if (Grid.IsValidCell(cell))
+					{
+						byte w = Grid.WorldIdx[cell];
+						if (w != byte.MaxValue) { worldId = w; return true; }
+					}
+				}
+				return false;
+			}
+
 			public static bool IsLogicNetworkPaused(LogicCircuitNetwork net)
 			{
 				if (net == null)
@@ -788,21 +836,80 @@ namespace ONI_Together.SharedUniverse
 		[HarmonyPatch(typeof(LogicCircuitManager), "PropagateSignals")]
 		internal static class LogicCircuitManager_PropagateSignals_Patch
 		{
+			private static int _onlyWorldId = -1;
+			private static bool[] _runBuf = new bool[64];
+			private static bool[] _forceBuf = new bool[64];
+			// Some network still carries the UNINITIALIZED_LOGIC_STATE mark: keep handling the ticks after the last planet resumed.
+			private static bool _pendingForce;
+
+			internal static System.IDisposable ScopeWorldBypass(int worldId)
+			{
+				int prev = _onlyWorldId;
+				_onlyWorldId = worldId;
+				return new BypassScope(prev);
+			}
+
+			private readonly struct BypassScope : System.IDisposable
+			{
+				private readonly int _prev;
+				public BypassScope(int prev) { _prev = prev; }
+				public void Dispose() { _onlyWorldId = _prev; }
+			}
+
 			private static bool Prefix(bool force_send_events)
 			{
-				if (!WorldTimelineService.HasAnyPausedWorld || Game.Instance?.logicCircuitSystem == null)
+				int onlyWorld = _onlyWorldId;
+				if (!Shared.SharedUniverse.LogicPropagationRules.ShouldTakeOver(onlyWorld, WorldTimelineService.HasAnyPausedWorld, _pendingForce))
+					return true;
+				if (Game.Instance?.logicCircuitSystem == null)
 					return true;
 
 				var networks = Game.Instance.logicCircuitSystem.GetNetworks();
-				for (int i = 0; i < networks.Count; i++)
+				int count = networks.Count;
+				bool marksLeft = false;
+				if (count > _runBuf.Length)
 				{
-					if (networks[i] is LogicCircuitNetwork lcn && !LogicCircuitPauseHelper.IsLogicNetworkPaused(lcn))
-						lcn.UpdateLogicValue();
+					int newCap = System.Math.Max(count, _runBuf.Length * 2);
+					_runBuf = new bool[newCap];
+					_forceBuf = new bool[newCap];
 				}
-				for (int j = 0; j < networks.Count; j++)
+				for (int i = 0; i < count; i++)
 				{
-					if (networks[j] is LogicCircuitNetwork lcn && !LogicCircuitPauseHelper.IsLogicNetworkPaused(lcn))
-						lcn.SendLogicEvents(force_send_events, lcn.id);
+					_runBuf[i] = false;
+					_forceBuf[i] = false;
+					if (!(networks[i] is LogicCircuitNetwork lcn))
+						continue;
+
+					int wid = -1;
+					bool paused = false;
+					if (onlyWorld >= 0)
+						LogicCircuitPauseHelper.TryGetWorldId(lcn, out wid);
+					else
+						paused = LogicCircuitPauseHelper.IsLogicNetworkPaused(lcn);
+
+					if (!Shared.SharedUniverse.LogicPropagationRules.ShouldRunNetwork(onlyWorld, wid, paused))
+					{
+						if (Shared.SharedUniverse.LogicPropagationRules.ShouldPreserveForceForPaused(force_send_events))
+							lcn.previousValue = LogicCircuitNetwork.UNINITIALIZED_LOGIC_STATE;
+						marksLeft |= lcn.previousValue == LogicCircuitNetwork.UNINITIALIZED_LOGIC_STATE;
+						continue;
+					}
+
+					// Capture the mark (UNINITIALIZED_LOGIC_STATE = -16) BEFORE UpdateLogicValue() overwrites previousValue with outputValue.
+					_runBuf[i] = true;
+					_forceBuf[i] = Shared.SharedUniverse.LogicPropagationRules.ShouldForceSend(
+						force_send_events,
+						lcn.previousValue,
+						LogicCircuitNetwork.UNINITIALIZED_LOGIC_STATE);
+					lcn.UpdateLogicValue();
+					// A client that replays the host's logic ticks skips UpdateLogicValue on its own ticks: the mark stays.
+					marksLeft |= lcn.previousValue == LogicCircuitNetwork.UNINITIALIZED_LOGIC_STATE;
+				}
+				_pendingForce = marksLeft;
+				for (int j = 0; j < count; j++)
+				{
+					if (_runBuf[j] && networks[j] is LogicCircuitNetwork lcn)
+						lcn.SendLogicEvents(_forceBuf[j], lcn.id);
 				}
 				return false;
 			}
@@ -824,32 +931,42 @@ namespace ONI_Together.SharedUniverse
 		[HarmonyPatch(typeof(LogicCircuitManager), "Refresh")]
 		internal static class LogicCircuitManager_Refresh_Patch
 		{
+			// This runs every frame, and the subscribers (counters, timers) hardly ever change: the list without those of paused
+			// planets is kept until they or the paused planets do. After a second at the latest it is made again (a rocket's inside
+			// follows the planet the rocket landed on).
+			private static System.Action _all, _running;
+			private static int _pauseVersion;
+			private static float _madeAt;
+
 			private static void Prefix(LogicCircuitManager __instance, out System.Action __state)
 			{
 				__state = null;
-				if (!WorldTimelineService.HasAnyPausedWorld || __instance?.onLogicTick == null)
+				var all = __instance?.onLogicTick;
+				if (!WorldTimelineService.HasAnyPausedWorld || all == null)
 					return;
-				var list = __instance.onLogicTick.GetInvocationList();
-				bool anyPaused = false;
-				for (int i = 0; i < list.Length; i++)
+				if (!ReferenceEquals(all, _all) || _pauseVersion != WorldTimelineService.PauseVersion || Time.unscaledTime - _madeAt > 1f)
 				{
-					if (list[i].Target != null && WorldTimelineService.IsObjectPaused(list[i].Target))
-					{
-						anyPaused = true;
-						break;
-					}
+					_all = all;
+					_pauseVersion = WorldTimelineService.PauseVersion;
+					_madeAt = Time.unscaledTime;
+					_running = WithoutPaused(all);
 				}
-				if (!anyPaused)
+				if (ReferenceEquals(_running, all))
 					return;
+				__state = all;
+				__instance.onLogicTick = _running;
+			}
 
-				__state = __instance.onLogicTick;
-				System.Action filtered = null;
+			private static System.Action WithoutPaused(System.Action all)
+			{
+				var list = all.GetInvocationList();
+				var running = new List<System.Delegate>(list.Length);
 				for (int i = 0; i < list.Length; i++)
 				{
 					if (list[i].Target == null || !WorldTimelineService.IsObjectPaused(list[i].Target))
-						filtered += (System.Action)list[i];
+						running.Add(list[i]);
 				}
-				__instance.onLogicTick = filtered;
+				return running.Count == list.Length ? all : (System.Action)System.Delegate.Combine(running.ToArray());
 			}
 
 			private static void Finalizer(LogicCircuitManager __instance, System.Action __state)
@@ -1412,21 +1529,34 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
-		[HarmonyPatch(typeof(RecreationTimeMonitor.Instance), nameof(RecreationTimeMonitor.Instance.StartSM))]
-		internal static class RecreationTimeMonitor_StartSM_Patch
+		/// <summary>
+		/// The first RefreshTimes, not StartSM: the saved times are only read inside StartSM (StateMachine.Instance.StartSM restores
+		/// them), and RecreationTimeMonitor calls RefreshTimes right after, which drops everything older than the bonus.
+		/// </summary>
+		[HarmonyPatch(typeof(RecreationTimeMonitor.Instance), nameof(RecreationTimeMonitor.Instance.RefreshTimes))]
+		internal static class RecreationTimeMonitor_RefreshTimes_Patch
 		{
 			private static void Prefix(RecreationTimeMonitor.Instance __instance)
 			{
-				if (__instance?.moraleAddedTimes == null || __instance.moraleAddedTimes.Count == 0)
+				if (__instance?.moraleAddedTimes == null || __instance.moraleAddedTimes.Count == 0 || GameClock.Instance == null)
 					return;
 				int wid = WorldTimelineService.TryResolveWorldId(__instance);
 				if (WorldTimelineService.TryTakePreSpawnRollbackShift(__instance, wid, out double shift))
-				{
-					float deltaF = (float)shift;
-					for (int i = 0; i < __instance.moraleAddedTimes.Count; i++)
-						__instance.moraleAddedTimes[i] += deltaF;
-				}
+					WorldTimelineShiftRules.ShiftThenExpire(__instance.moraleAddedTimes, (float)shift, GameClock.Instance.GetTime(), __instance.bonus_duration);
 			}
+		}
+
+		/// <summary>Restored in StartSM and looked at right there (hungry.outofcalories.tame): the first look is too early for any later shift.</summary>
+		[HarmonyPatch(typeof(CreatureCalorieMonitor.Instance), nameof(CreatureCalorieMonitor.Instance.GetDeathTimeRemaining))]
+		internal static class CreatureCalorieMonitor_GetDeathTimeRemaining_Patch
+		{
+			private static void Prefix(CreatureCalorieMonitor.Instance __instance) => WorldTimelineService.PreShiftStarvation(__instance);
+		}
+
+		[HarmonyPatch(typeof(BaggedStates), "ShouldEscape")]
+		internal static class BaggedStates_ShouldEscape_Patch
+		{
+			private static void Prefix(BaggedStates.Instance smi) => WorldTimelineService.PreShiftBaggedTime(smi);
 		}
 
 		// ---- 11. Hold incoming meteors/impactors & rocket landings targeting a paused planet ----

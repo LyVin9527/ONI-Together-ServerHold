@@ -150,7 +150,7 @@
 | `OniMoono.exe` 启动卡死 90 秒 | 直接双击未传 `-- "<GameDir>\OxygenNotIncluded.exe"` | 改用 `一键启动-房主模式.bat` 启动，或 Steam 启动项加 `"<moonoExe>" -- %command%` |
 | JSON 读取报 `Unexpected token` / `Invalid character` | 文件带了 **UTF-8 BOM** | 用启动器重写，或用 VS Code 选择「通过编码保存 → UTF-8（无 BOM）」 |
 | 「创建并开服」变灰 | 缺少对应布局需要的 DLC | 启用缺失 DLC 并重启，或将母星数减少到已拥有 DLC 的档位 |
-| 游戏内 Mod 列表同时启用了本分支与上游原版 `3630759126` | 虽已采用独立 `staticID: ONI_Together_ServerHold`，但两者的 Harmony Patch 会互斥 | 禁用上游原版，仅保留 `Oxygen Not Included Together (Server Hold)`（旧 `mods/config/ONI_Together/player_key.txt` 会自动迁移至 `ONI_Together_ServerHold/`） |
+| 游戏内 Mod 列表同时启用了本分支与上游原版 `3630759126` | 虽已采用独立 `staticID: ONI_Together_ServerHold`，但两者的 Harmony Patch 会互斥 | 禁用上游原版，仅保留 `Oxygen Not Included Together (Server Hold)`（设置与 `player_key.txt` 保持在 `mods/config/ONI_Together/`，无需迁移） |
 | 专用服务器拒绝启动并报错路径不安全 | `-ServerDir` 指向了个人 `Documents\Klei\OxygenNotIncluded` | 改用独立目录，如 `C:\DedicatedServer\ONI` 或默认的 `%LOCALAPPDATA%\ONI_Together_DedicatedServer` |
 | 同一 Steam 账号两台电脑互踢 | 专用服和玩家电脑登了同一个 Steam 账号 | 直连/IP 模式不依赖 Steam 大厅，把专用服那台的 Steam 切到**离线模式**即可 |
 | 客户端 3× 倍速画面仍偏卡 | 确认是否关闭了原生镜像，或主机自身帧率不足 | 聊天/控制台检查 `synccfg` 中 `nativemirror` 是否开启；按 `Shift+F3` 排查主机 `Sim200ms` 耗时 |

@@ -21,17 +21,46 @@ namespace ONI_Together.Patches
 		[HarmonyPatch(typeof(PauseScreen), "OnQuitConfirm")]
 		[HarmonyPrefix]
 		[UsedImplicitly]
-		public static void OnQuitConfirm_Prefix(bool saveFirst)
+		public static bool OnQuitConfirm_Prefix(PauseScreen __instance, bool saveFirst)
 		{
 			using var _ = Profiler.Scope();
 
+			if (saveFirst && RefusesToSave(__instance))
+				return false;
+
 			if (!MultiplayerSession.InActiveSession)
-				return;
+				return true;
 
 			MultiplayerSession.IsQuitting = true;
 
 			NetworkConfig.Stop();
 			MultiplayerSession.Clear();
+			return true;
+		}
+
+		[HarmonyPatch(typeof(PauseScreen), "OnDesktopQuitConfirm")]
+		[HarmonyPrefix]
+		[UsedImplicitly]
+		public static bool OnDesktopQuitConfirm_Prefix(PauseScreen __instance, bool saveFirst) => !saveFirst || !RefusesToSave(__instance);
+
+		[HarmonyPatch(typeof(PauseScreen), "DoSave")]
+		[HarmonyPrefix]
+		[UsedImplicitly]
+		public static bool DoSave_Prefix(PauseScreen __instance) => !RefusesToSave(__instance);
+
+		/// <summary>
+		/// The pause menu writes the save at once, while the game's other saves wait for Game.CanSave. During a live world
+		/// rollback (which holds a save blocker) the file would get a half empty planet: the player is asked to wait instead.
+		/// </summary>
+		private static bool RefusesToSave(PauseScreen screen)
+		{
+			if (Game.Instance == null || Game.Instance.CanSave())
+				return false;
+			screen.gameObject.SetActive(true); // hidden behind the question that led here
+			Util.KInstantiateUI(ScreenPrefabs.Instance.ConfirmDialogScreen.gameObject, screen.transform.parent.gameObject, force_active: true)
+				.GetComponent<ConfirmDialogScreen>()
+				.PopupConfirmDialog(ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlockedText, delegate { }, null);
+			return true;
 		}
 
 		// This prevents the game from pausing when the PauseScreen opens in multiplayer

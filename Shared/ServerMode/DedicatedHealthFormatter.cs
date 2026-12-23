@@ -33,6 +33,8 @@ namespace Shared.ServerMode
         public double FrameMaxMs;
         public double Sim200msMs;
         public long MemMB;
+        /// <summary>Memory the process has asked for (0: unknown). The working set above goes down when the system takes idle pages back.</summary>
+        public long PrivateMB;
         public long GcHeapMB;
         public List<DedicatedHealthPlayerSample> Players = new List<DedicatedHealthPlayerSample>();
         public int ActiveWorlds;
@@ -257,6 +259,8 @@ namespace Shared.ServerMode
               .Append(Math.Max(0L, s.MemMB).ToString(CultureInfo.InvariantCulture))
               .Append(" gcHeapMB=")
               .Append(Math.Max(0L, s.GcHeapMB).ToString(CultureInfo.InvariantCulture));
+            if (s.PrivateMB > 0)
+                sb.Append(" privMB=").Append(s.PrivateMB.ToString(CultureInfo.InvariantCulture));
 
             var players = s.Players;
             int playerCount = players != null ? players.Count : 0;

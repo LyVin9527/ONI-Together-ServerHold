@@ -50,6 +50,11 @@ namespace ONI_Together.Misc
 				finally { ONI_Together.Networking.Packets.World.AssignmentPacket.IsApplying = wasApplying; }
 			}
 
+			// It lives on until the end of the frame. A later packet of this frame that names the item again (stored, announced
+			// once more) must not find the one that is about to go, or this client ends up without it.
+			if (item.TryGetComponent<ONI_Together.Networking.Components.NetworkIdentity>(out var identity) && identity.NetId != 0)
+				NetworkIdentityRegistry.Unregister(identity.NetId, identity);
+
 			Util.KDestroyGameObject(item);
 		}
 
@@ -307,17 +312,8 @@ namespace ONI_Together.Misc
 		{
 			using var _ = Profiler.Scope();
 
-			if (behavior.IsNullOrDestroyed() || !behavior.TryGetComponent<KSelectable>(out var selectable))
-				return;
-
-			if (IsAnyTextInputFocused())
-				return;
-
-			if(SelectTool.Instance?.selected == selectable)
-			{
-				SelectTool.Instance.Select(null);
-				SelectTool.Instance.Select(selectable);
-			}
+			if (!behavior.IsNullOrDestroyed())
+				ONI_Together.Patches.World.SideScreen.SideScreenRefresh.Request(behavior.gameObject);
 		}
 
 		private static ChunkData CreateChunk(int x0, int y0, int width, int height)

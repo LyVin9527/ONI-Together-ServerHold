@@ -81,6 +81,9 @@ namespace ONI_Together.Networking.Packets.World
 
 			DebugConsole.Log($"[TcpTransferStart] Starting TCP download from {hostIp}:{targetTcpPort} (server advertised {TcpPort}), file '{FileName}' ({FileSize} bytes), clientId={ClientId}");
 
+			// The host also sends a world on its own (after a failed live rollback, or to a client that fell too far behind): without
+			// this the chunks of the UDP fallback below would be dropped as unexpected.
+			SaveChunkAssembler.IsExpectingTransfer = true;
 			MultiplayerOverlay.ShowTransferStatus("Connecting for save download...");
 
 			TcpFileTransferClient.Download(hostIp, targetTcpPort, ClientId, Token,

@@ -1,6 +1,6 @@
 # Steam 创意工坊上架与适配检查清单（`Oxygen Not Included` / AppID `457140`）
 
-> 本文档为 **独立 Steam 创意工坊上架前的合规与技术筹备清单**。当前分支已完成 **Option B 独立身份切换（`staticID: ONI_Together_ServerHold`）**、上游 `Updater` 绕过、`player_key.txt` 自动迁移及 `<PathMap>` / `<Deterministic>` 编译脱敏配置，**尚未上传任何工坊条目或分发受限二进制**。
+> 本文档为 **独立 Steam 创意工坊上架前的合规与技术筹备清单**。当前分支已完成 **Option B 独立身份切换（`staticID: ONI_Together_ServerHold`）**、上游 `Updater` 绕过及 `<PathMap>` / `<Deterministic>` 编译脱敏配置，**尚未上传任何工坊条目或分发受限二进制**。
 
 ---
 
@@ -31,7 +31,7 @@
 - **`description`**：`Server Mode & Shared Universe fork of Oxygen Not Included Together (based on upstream by Lyraedan).`（`workshop_mod_override/mod.yaml` 附带中文能力摘要）。
 - **`AssemblyName` 与存档兼容性**：**保留 `AssemblyName = ONI_Together`**（DLL 仍为 `ONI_Together.dll`，构建输出目录仍为 `ONI_Together_dev`），因此 **不破坏 `Protocol 39` 线上协议、现有存档、类型序列化或 Harmony 引用**。
 - **上游自动更新绕过**：`ONI_Together/Updater/Updater.cs` 已将 `WORKSHOP_ID` 设为 `PublishedFileId_t.Invalid`（移除 `3630759126`），并在 `CheckForUpdate()` 中通过 `UpstreamUpdateCheckDisabled = true` 直接跳过上游 SteamUGC 查询，杜绝被上游不兼容包误提示或覆盖。
-- **老玩家身份自动迁移**：`ONI_Together/SharedUniverse/LocalPlayerKey.cs` 新增 `LegacyStaticId = "ONI_Together"` 与 `TryMigrateLegacyGuidKey(targetPath)`。当 `mods/config/ONI_Together_ServerHold/player_key.txt` 尚不存在时，会自动校验并原子复制旧目录 `mods/config/ONI_Together/player_key.txt` 中合法的 `guid:` 键（保留旧文件不动），老玩家无需手动操作即可保留母星认领身份；若自定义过 PLib `config.json`，可按需手动复制。
+- **配置与身份路径**：设置与 LAN 身份键保存在 `mods/config/ONI_Together/`（按程序集名，不随 `staticID` 变），升级无需迁移；备份或换机请整目录拷贝，不要搬到 `ONI_Together_ServerHold/`。
 - **共存提示**：本分支用户不应与上游 `ONI_Together`（`3630759126`）同时启用——虽然 `staticID` 已隔离不再冲突 `mods.json`，但两者包含相同的 Harmony Patch，双开仍会互相干扰。
 
 > 注：如果未来以新创意工坊条目独立上线且希望启用更新检查，届时再将 `Updater.cs` 的 `WORKSHOP_ID` 填入新工坊 ID 并打开检查开关。
@@ -95,8 +95,8 @@
 
 - 游戏允许同时存在 `mods/Dev/ONI_Together_dev`（本地解压/开发版，`distribution_platform = 4`）与 `mods/Steam/<工坊ID>`（创意工坊订阅版）。
 - **切勿同时启用两份**！由于两者现在同为 `staticID: ONI_Together_ServerHold`，双开会引发加载冲突、UI 重复、甚至 `mods.json` 状态异常；且 `WorkshopModSyncRules` 仅对纯数字 Workshop ID 的 `Steam`/`Local` 副本去重，不处理 `Dev` 目录。
-- **切换指引**：订阅创意工坊版本前，先在游戏 Mod 管理器关闭并移走 `mods/Dev/ONI_Together_dev`（**保留** `mods/config/ONI_Together_ServerHold/` 目录以保留设置与母星认领身份）；如需切回开发版，同样先取消勾选工坊版。
-- **从旧版 `ONI_Together` 迁移**：首次启动时程序会自动校验并复制 `mods/config/ONI_Together/player_key.txt` 到 `mods/config/ONI_Together_ServerHold/player_key.txt`（旧文件保留）；如曾修改 PLib 游戏内 Mod 设置，请按需手动复制 `config.json`。同时务必在 `mods.json` 中停用旧版上游 `ONI_Together`（`3630759126`），避免 Harmony Patch 互相干扰。
+- **切换指引**：订阅创意工坊版本前，先在游戏 Mod 管理器关闭并移走 `mods/Dev/ONI_Together_dev`（**保留** `mods/config/ONI_Together/` 目录以保留设置与母星认领身份）；如需切回开发版，同样先取消勾选工坊版。
+- **与上游共存提示**：务必在 `mods.json` 中停用旧版上游 `ONI_Together`（`3630759126`），避免 Harmony Patch 互相干扰。设置与 LAN 身份键保存在 `mods/config/ONI_Together/`（按程序集名，不随 `staticID` 变），升级无需迁移。
 
 ---
 
@@ -117,7 +117,7 @@
 
 ## 9. 上架前最终勾选表
 
-- [x] 已完成 Option B 独立身份切换（`staticID: ONI_Together_ServerHold`、`AssemblyName` 保持 `ONI_Together`、`Updater.cs` 已禁用上游 `3630759126`、`LocalPlayerKey.cs` 已实现旧 `player_key.txt` 自动迁移）
+- [x] 已完成 Option B 独立身份切换（`staticID: ONI_Together_ServerHold`、`AssemblyName` 保持 `ONI_Together`、`Updater.cs` 已禁用上游 `3630759126`；设置与 `player_key.txt` 保持在 `mods/config/ONI_Together/`，无需迁移）
 - [x] 已在 `Directory.Build.props` 配置 `<Deterministic>true</Deterministic>` 与 `<PathMap>$(MSBuildThisFileDirectory)=/src/</PathMap>`
 - [x] 已修正 `.gitignore`（`/[Rr]elease/` 锚点 + 忽略 `translation_template.pot`、本地私有目录与 `server.log`）
 - [ ] 已取得上游作者 `Lyraedan` 关于公开分发编译包（及所需非代码资产）的明确书面许可
@@ -126,4 +126,4 @@
 - [ ] 已覆盖核对 `mod.yaml`（`staticID: ONI_Together_ServerHold`）与 `mod_info.yaml`（`minimumSupportedBuild: 764025`、`APIVersion: 2`、YAML 语法校验通过）
 - [ ] 已确认 `preview.png` ≤ 1 MB（`docs/assets/workshop-preview.png` 为 `1280×720` / ~455 KB）
 - [ ] 已复制 `docs/release/STEAM_WORKSHOP.md` 中的中英文说明至工坊详情页
-- [ ] 已用 `visibility: 2` 隐藏条目完成订阅、进服、建档、重连、旧 `player_key.txt` 迁移与 `mods.json` 切换测试后，再切换为公开
+- [ ] 已用 `visibility: 2` 隐藏条目完成订阅、进服、建档、重连、`mods/config/ONI_Together/` 身份保留与 `mods.json` 切换测试后，再切换为公开

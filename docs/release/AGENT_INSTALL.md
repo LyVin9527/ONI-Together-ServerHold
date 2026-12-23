@@ -30,7 +30,7 @@
 | 项目 | 精确值 |
 | :--- | :--- |
 | Mod 磁盘目录名 | `ONI_Together_dev`（位于 `<Documents>\Klei\OxygenNotIncluded\mods\Dev\ONI_Together_dev`） |
-| `staticID` / 游戏内标题 | `ONI_Together_ServerHold` / `Oxygen Not Included Together (Server Hold)`（`ONI_Together.dll` 文件名不变，自动迁移旧版 `mods/config/ONI_Together/player_key.txt`，已禁用上游 `3630759126` 更新检查） |
+| `staticID` / 游戏内标题 | `ONI_Together_ServerHold` / `Oxygen Not Included Together (Server Hold)`（`ONI_Together.dll` 文件名不变；设置与 LAN 身份键保存在 `mods/config/ONI_Together/`，升级无需迁移；已禁用上游 `3630759126` 更新检查） |
 | 协议版本 / 基线 | `Protocol 39` / Option B 独立身份 + `<PathMap>`（`version: 0.8.1-alpha`，`minimumSupportedBuild: 764025`，实测 U60-764961） |
 | `ONI_Together.dll` 大小 | `8,379,904` 字节（已通过 `<PathMap>` 脱敏，444/444 路径映射至 `/src/...`，0 构建机路径） |
 | `ONI_Together.dll` SHA-256 | `521db1d4f7db4d5aeb98fc13a47f59c449c51fb7d8a87326b85c05aa64a37f89` |
@@ -142,7 +142,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start_host_listen.ps1 -Mod
 
 可选附加开关：`-OnlyThisMod`（强制只启用本 Mod）、`-RemoveMoono`（清理旧 Moono）、`-Force`（覆盖校验）。
 
-> **重要检查**：若脚本输出警告发现上游旧版 `ONI_Together`（例如订阅了上游创意工坊 `3630759126`）或冲突 Mod（如 `Mod Updater` `2018291283`），请提醒用户在游戏 Mod 列表中禁用冲突项。旧版 `mods/config/ONI_Together/player_key.txt` 会在首次启动时自动复制迁移到 `mods/config/ONI_Together_ServerHold/player_key.txt`，保留原母星认领身份。
+> **重要检查**：若脚本输出警告发现上游旧版 `ONI_Together`（例如订阅了上游创意工坊 `3630759126`）或冲突 Mod（如 `Mod Updater` `2018291283`），请提醒用户在游戏 Mod 列表中禁用冲突项。设置与 LAN 身份键保存在 `mods/config/ONI_Together/`（按程序集名，不随 `staticID` 变），升级无需迁移；备份或换机请整目录拷贝，不要搬到 `ONI_Together_ServerHold/`。
 
 #### 分支 B：专用服务器模式（Dedicated Server，默认 `UDP 7777` / `TCP 7778`）
 

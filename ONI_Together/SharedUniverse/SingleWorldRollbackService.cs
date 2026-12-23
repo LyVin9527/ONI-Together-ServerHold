@@ -27,7 +27,7 @@ namespace ONI_Together.SharedUniverse
 	/// </summary>
 	internal static class SingleWorldRollbackService
 	{
-		private const string SplicedFilePrefix = "cp_splice_";
+		internal const string SplicedFilePrefix = "cp_splice_";
 
 		/// <summary>
 		/// True ONLY during the ~5ms off-scene KSerialization splice on Host: skips Klei scene-dependent
@@ -160,6 +160,9 @@ namespace ONI_Together.SharedUniverse
 			});
 		}
 
+		// Rollbacks refused once because mail crossed planets since the checkpoint; asking again confirms them.
+		private static readonly RepeatConfirmation MailConfirmations = new RepeatConfirmation();
+
 		public static bool TryRollbackSingleWorld(
 			int worldId,
 			string checkpointFileName,
@@ -167,6 +170,32 @@ namespace ONI_Together.SharedUniverse
 			string requesterName,
 			bool isHost,
 			out string message)
+		{
+			bool accepted = false;
+			QuickCheckpointMeta backup = null;
+			try
+			{
+				accepted = TryRollbackCore(worldId, checkpointFileName, requesterKey, requesterName, isHost, out message, ref backup);
+				return accepted;
+			}
+			finally
+			{
+				// The save made for this rollback counts (and pushes out an old one) only when the rollback went ahead.
+				if (backup != null && accepted)
+					QuickCheckpointService.PruneAfter(Path.Combine(Path.GetDirectoryName(backup.FullPath) ?? string.Empty, Path.GetFileName(checkpointFileName ?? string.Empty)));
+				else if (backup != null)
+					QuickCheckpointService.Discard(backup);
+			}
+		}
+
+		private static bool TryRollbackCore(
+			int worldId,
+			string checkpointFileName,
+			string requesterKey,
+			string requesterName,
+			bool isHost,
+			out string message,
+			ref QuickCheckpointMeta liveBackup)
 		{
 			message = string.Empty;
 			if (!MultiplayerSession.IsHost || !MultiplayerSession.InActiveSession || !Utils.IsInGame())
@@ -245,15 +274,7 @@ namespace ONI_Together.SharedUniverse
 				}
 			}
 
-			// 1. Save live PreReload snapshot L (T1) right now so every other player's planet stays at exact live T1!
 			double liveGlobalTime = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
-			var liveBackup = QuickCheckpointService.SaveCheckpoint(QuickCheckpointKind.PreReload, silent: true, protectedPath: histPath);
-			if (liveBackup == null || !File.Exists(liveBackup.FullPath))
-			{
-				message = "保存当前实时快照失败，单星回档已中止（未改动任何数据）。";
-				return false;
-			}
-
 			double histGlobalTime = liveGlobalTime;
 			if (CheckpointTimelineMeta.TryLoadSidecar(histPath, out var histMeta) && histMeta != null)
 				histGlobalTime = histMeta.GlobalTimeSeconds;
@@ -261,6 +282,27 @@ namespace ONI_Together.SharedUniverse
 				histGlobalTime = Math.Max(0, parsedMeta.Cycle - 1) * 600.0 + parsedMeta.CyclePercent * 6.0;
 
 			double timeDeltaT1MinusT0 = Math.Max(0.0, liveGlobalTime - histGlobalTime);
+
+			// Mail that arrived since the checkpoint is on both sides of this planet's border: the other planet keeps its state, so
+			// what was sent comes back here a second time and what was received is gone. Say so once; asking again goes ahead.
+			var mailCrossed = PodMailLedgerState.Instance != null
+				? PodMailLedgerState.Instance.Ledger.CrossedSince(resolvedWorld, histGlobalTime)
+				: new List<MailDelivery>();
+			if (mailCrossed.Count > 0 && !MailConfirmations.Confirm($"{requesterKey}|{resolvedWorld}|{safeName}", Shared.Time.MonotonicClock.Seconds))
+			{
+				message = $"该检查点之后有 {mailCrossed.Count} 单打印舱邮包进出过本星，单星回档无法把它们一起撤回：\n"
+					+ PodMailLedger.Describe(mailCrossed, resolvedWorld, PodMailState.WorldName)
+					+ $"\n仍要回档，请在 {RepeatConfirmation.DefaultWindowSeconds:0} 秒内对同一检查点再操作一次。";
+				return false;
+			}
+
+			// 1. Save live PreReload snapshot L (T1) right now so every other player's planet stays at exact live T1!
+			liveBackup = QuickCheckpointService.SaveCheckpoint(QuickCheckpointKind.PreReload, silent: true, protectedPath: histPath, prune: false);
+			if (liveBackup == null || !File.Exists(liveBackup.FullPath))
+			{
+				message = "保存当前实时快照失败，单星回档已中止（未改动任何数据）。";
+				return false;
+			}
 
 			try
 			{
@@ -278,6 +320,7 @@ namespace ONI_Together.SharedUniverse
 				var options = new SingleWorldSpliceOptions
 				{
 					TargetWorld = rect,
+					MinNewInstanceId = KPrefabID.NextUniqueID,
 					// Leave LiveInteriorParentByWorld/HistoricalInteriorParentByWorld symmetric: SingleWorldSaveSplicer reads
 					// ClustercraftExteriorDoor.targetWorldId & all RocketModuleCluster/RoboPilotModule records directly from BOTH saves!
 					IsSimCellOccupierPrefab = tag => Assets.GetPrefab(tag)?.GetComponent<SimCellOccupier>() != null,
@@ -308,6 +351,7 @@ namespace ONI_Together.SharedUniverse
 					isHomeWorld: isHomeWorld,
 					isModuleInterior: world.IsModuleInterior,
 					hasCrossWorldConflicts: false,
+					hasRocketOnWorld: LiveWorldSwapService.HasRocketOnWorld(rect, out _),
 					liveSwapEnabled: true,
 					hasActiveReloadOrSwap: QuickCheckpointService.IsReloading || GameServerHardSync.IsHardSyncInProgress || LiveWorldSwapService.IsSwapInProgress,
 					out string liveFallbackReason);
@@ -352,6 +396,10 @@ namespace ONI_Together.SharedUniverse
 
 					try
 					{
+						// A rocket in either save (the same one, else it was a conflict above): only a full load puts it back together.
+						if (conflict.LiveWorldRocketIds.Count + conflict.HistoricalWorldRocketIds.Count > 0)
+							throw new InvalidOperationException("a rocket stands on this planet");
+
 						var swapPayload = BuildLiveWorldSwapPayloadFromDocs(
 							liveDoc,
 							histDoc,
@@ -364,7 +412,8 @@ namespace ONI_Together.SharedUniverse
 							histGlobalTime,
 							worldName,
 							cpLabel,
-							requesterName);
+							requesterName,
+							out var extract);
 
 						float prepMs = (Time.realtimeSinceStartup - t0Fast) * 1000f;
 						DebugConsole.Log($"[WorldRollback] Prepared live swap payload for w{resolvedWorld} ('{worldName}') from {safeName} in {prepMs:F0} ms (timeShift=+{swapPayload.TimeDeltaT1MinusT0:F1}s, skipped full-cluster splice).");
@@ -382,9 +431,10 @@ namespace ONI_Together.SharedUniverse
 							return fbPath;
 						};
 
-						if (LiveWorldSwapService.TryStartHostLiveSwap(swapPayload, lazyBuildFallbackSplicedSave, overlayLabel, out string swapErr))
+						if (LiveWorldSwapService.TryStartHostLiveSwap(swapPayload, extract.LiveOwnedPrefabCounts, lazyBuildFallbackSplicedSave, liveBackup.FullPath, overlayLabel, out string swapErr))
 						{
 							message = $"正在无感热回档母星「{worldName}」（其他星球不受影响）...";
+							AnnounceCrossedItems(extract.CrossedItems, worldName);
 							return true;
 						}
 						DebugConsole.LogWarning($"[WorldRollback] Live swap declined for w{resolvedWorld} ({swapErr}); falling back to full spliced reload.");
@@ -440,6 +490,7 @@ namespace ONI_Together.SharedUniverse
 					return false;
 				}
 
+				AnnounceCrossedItems(spliceResult.CrossedItems, worldName);
 				message = $"已开始独立回档星球「{worldName}」...";
 				return true;
 			}
@@ -449,6 +500,50 @@ namespace ONI_Together.SharedUniverse
 				message = $"单星拼接异常：{ex.Message}";
 				return false;
 			}
+		}
+
+		/// <summary>
+		/// Tells the players which goods crossed the planet's border since the checkpoint and what became of them. The rollback has
+		/// been started by now: whatever goes wrong here must not look like a failure of it.
+		/// </summary>
+		private static void AnnounceCrossedItems(CrossedItems crossed, string worldName)
+		{
+			if (crossed == null)
+				return;
+			try
+			{
+				if (crossed.LeftOut.Count > 0)
+					DedicatedCommandHandler.BroadcastSystemNotice($"检查点之后已有 {crossed.LeftOut.Count} 件物资从「{worldName}」运到其他星球，回档没有再恢复一份（{SummarizeItems(crossed.LeftOut)}）。");
+				if (crossed.Vanishing.Count > 0)
+					DedicatedCommandHandler.BroadcastSystemNotice($"检查点之后从其他星球运到「{worldName}」的 {crossed.Vanishing.Count} 件物资随回档消失（{SummarizeItems(crossed.Vanishing)}）。");
+			}
+			catch (Exception ex)
+			{
+				DebugConsole.LogWarning($"[WorldRollback] Telling the players about goods that crossed the border failed: {ex.Message}");
+			}
+		}
+
+		private static string SummarizeItems(List<string> prefabTags)
+		{
+			const int maxKinds = 5;
+			var counts = new Dictionary<string, int>();
+			foreach (string tag in prefabTags)
+			{
+				counts.TryGetValue(tag, out int n);
+				counts[tag] = n + 1;
+			}
+			var parts = new List<string>();
+			foreach (var kv in counts)
+			{
+				if (parts.Count == maxKinds)
+				{
+					parts.Add("等");
+					break;
+				}
+				var prefab = Assets.GetPrefab(kv.Key);
+				parts.Add($"{(prefab != null ? prefab.GetProperName() : kv.Key)}×{kv.Value}");
+			}
+			return string.Join("、", parts);
 		}
 
 		private static List<int> ReadMinionStorageTargetIdsWithKlei(byte[] dirBytes, byte[] compRawBytes)
@@ -1092,7 +1187,8 @@ namespace ONI_Together.SharedUniverse
 			double histGlobalTime,
 			string worldName,
 			string cpLabel,
-			string requesterName)
+			string requesterName,
+			out TargetWorldLiveSwapExtract extract)
 		{
 			var mergedTemplates = SingleWorldSaveSplicer.MergeDirectories(
 				liveDoc.DirectoryTemplates,
@@ -1107,7 +1203,7 @@ namespace ONI_Together.SharedUniverse
 				out byte[] simBackwallRect);
 
 			var liveNetIds = NetworkIdentityRegistry.SnapshotLiveNetIds();
-			var extract = SingleWorldSaveSplicer.ExtractTargetWorldForLiveSwap(liveDoc, histDoc, options, liveNetIds);
+			extract = SingleWorldSaveSplicer.ExtractTargetWorldForLiveSwap(liveDoc, histDoc, options, liveNetIds);
 
 			var payload = new LiveWorldSwapPayload
 			{

@@ -377,6 +377,7 @@ namespace ONI_Together.Networking
 
 				// We're in game already. Consider this a reconnection
 				SetState(ClientState.InGame);
+				GameBuild.ShowNotice();
 
 				// P0-6: Sweep any C++ Sim consumers/emitters/geysers/sweepers that could have registered pre-connect.
 				ONI_Together.Patches.World.ClientSimGuardSweep.ApplyOnClientInGame();

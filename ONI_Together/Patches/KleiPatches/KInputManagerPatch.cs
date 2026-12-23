@@ -20,7 +20,33 @@ public static class KInputManagerPatch
 		return Time.frameCount - _lastImeCompositionFrame <= 1;
 	}
 
-	static bool Prefix()
+	/// <summary>
+	/// KInputController.Update reads the keys, and while it is skipped nobody sees one go up that was down when the typing began:
+	/// the camera went on panning, and the key did nothing the next time. Those are released the way the game does it when
+	/// its window loses the focus.
+	/// </summary>
+	private static void ReleaseKeysLetGo(KInputManager manager)
+	{
+		var controllers = manager?.mControllers;
+		if (controllers == null)
+			return;
+		for (int i = 0; i < controllers.Count; i++)
+		{
+			var controller = controllers[i];
+			if (controller == null || controller.IsGamepad)
+				continue;
+			foreach (var key in controller.mKeyDefs)
+			{
+				if (key.mIsDown && key.mKeyCode < KKeyCode.KleiKeys && !Input.GetKey((KeyCode)key.mKeyCode))
+				{
+					controller.HandleCancelInput(); // all of them at once
+					break;
+				}
+			}
+		}
+	}
+
+	static bool Prefix(KInputManager __instance)
 	{
 		using var _ = Profiler.Scope();
 
@@ -32,6 +58,7 @@ public static class KInputManagerPatch
 		// Suppress ONI hotkey/controller processing while typing in chat or any focused text input.
 		if (UnityChatBoxUI.IsFocused() || ONI_Together.Misc.Utils.IsAnyTextInputFocused())
 		{
+			ReleaseKeysLetGo(__instance);
 			return false; // Skip Update() entirely
 		}
 

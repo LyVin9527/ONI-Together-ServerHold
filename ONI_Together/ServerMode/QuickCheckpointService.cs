@@ -47,8 +47,15 @@ namespace ONI_Together.ServerMode
 		public static int MaxAutoCount =>
 			Mathf.Clamp(Configuration.Instance?.Host?.Server?.QuickCheckpointMaxCount ?? QuickCheckpointRules.DefaultMaxAuto, 2, 20);
 
-		public static void OnWorldSpawned()
+		/// <summary>A spliced rollback save, copied over the active save: kept until the game has loaded that copy.</summary>
+		private static string _deleteWhenLoaded;
+
+		/// <param name="loaded">The save was loaded (false: SaveLoader is on its way back to the main menu).</param>
+		public static void OnWorldSpawned(bool loaded = true)
 		{
+			if (loaded && _deleteWhenLoaded != null)
+				VerifiedSave.TryDelete(_deleteWhenLoaded);
+			_deleteWhenLoaded = null;
 			IsReloading = false;
 			_reusable = null;
 			float gameTime = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0f;
@@ -57,6 +64,8 @@ namespace ONI_Together.ServerMode
 
 		public static void OnSessionEnded()
 		{
+			if (!IsReloading)
+				ReturningPlayers.Clear();
 			_reusable = null;
 			Scheduler.Clear();
 		}
@@ -99,12 +108,21 @@ namespace ONI_Together.ServerMode
 			return QuickCheckpointRules.SortNewestFirst(result);
 		}
 
-		public static QuickCheckpointMeta SaveCheckpoint(QuickCheckpointKind kind, bool silent = false, string protectedPath = null)
+		/// <param name="prune">False: the caller decides later whether this one counts (<see cref="PruneAfter"/>) or goes again (<see cref="Discard"/>).</param>
+		public static QuickCheckpointMeta SaveCheckpoint(QuickCheckpointKind kind, bool silent = false, string protectedPath = null, bool prune = true)
 		{
 			if (!MultiplayerSession.IsHost || !Utils.IsInGame() || SaveLoader.Instance == null)
 				return null;
 			if (IsReloading && kind != QuickCheckpointKind.PreReload)
 				return null;
+			if (ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked)
+			{
+				// The planet being rolled back in place is empty right now; so would be this checkpoint.
+				DebugConsole.LogWarning($"[QuickSL] {kind} checkpoint refused: a live world rollback is running.");
+				if (!silent && kind == QuickCheckpointKind.Manual)
+					NotifyChat(ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlockedText);
+				return null;
+			}
 
 			try
 			{
@@ -135,12 +153,19 @@ namespace ONI_Together.ServerMode
 				}
 
 				double t0 = MonotonicClock.Seconds;
-				// isAutoSave=false skips Klei autosave pruning; updateSavePointer=false keeps the real colony save path intact.
-				SaveLoader.Instance.Save(fullPath, isAutoSave: false, updateSavePointer: false);
+				// Not an autosave (no Klei autosave pruning) and the active save pointer stays on the real colony save.
+				bool written = VerifiedSave.Write(fullPath, keepBackup: false, out string writeError);
 				double elapsedMs = (MonotonicClock.Seconds - t0) * 1000.0;
 
 				if (GameClock.Instance != null)
 					Scheduler.Reset(GameClock.Instance.GetTime());
+				if (!written)
+				{
+					// No sidecar and no pruning: a failed checkpoint must not cost a good one.
+					DebugConsole.LogError($"[QuickSL] {kind} checkpoint {fileName} failed: {writeError}");
+					NotifyChat($"检查点保存失败，已有的检查点都保留着：{writeError}");
+					return null;
+				}
 
 				long bytes = File.Exists(fullPath) ? new FileInfo(fullPath).Length : 0;
 				var meta = new QuickCheckpointMeta
@@ -164,7 +189,8 @@ namespace ONI_Together.ServerMode
 					DebugConsole.LogWarning($"[QuickSL] Saving timeline sidecar for {fileName} failed: {sideEx.Message}");
 				}
 
-				PruneOldCheckpoints(protectedPath);
+				if (prune)
+					PruneOldCheckpoints(protectedPath);
 				DebugConsole.Log($"[QuickSL] Saved {kind} checkpoint {fileName} ({bytes / 1024} KB) in {elapsedMs:F0} ms");
 
 				if (!silent)
@@ -184,6 +210,22 @@ namespace ONI_Together.ServerMode
 				return null;
 			}
 		}
+
+		/// <summary>A checkpoint saved with prune: false is kept: the oldest ones over the limit go now.</summary>
+		internal static void PruneAfter(string protectedPath) => PruneOldCheckpoints(protectedPath);
+
+		/// <summary>A checkpoint saved with prune: false was for nothing (the rollback it was made for was refused).</summary>
+		internal static void Discard(QuickCheckpointMeta checkpoint)
+		{
+			if (checkpoint == null || string.IsNullOrEmpty(checkpoint.FullPath))
+				return;
+			VerifiedSave.TryDelete(checkpoint.FullPath);
+			VerifiedSave.TryDelete(Shared.SharedUniverse.CheckpointTimelineMeta.SidecarPathFor(checkpoint.FullPath));
+			DebugConsole.Log($"[QuickSL] Discarded {checkpoint.FileName}: the rollback it was saved for was refused.");
+		}
+
+		// Everyone gets it: a dedicated server has nobody in front of its own chat box.
+		private static void NotifyChat(string text) => DedicatedCommandHandler.BroadcastSystemNotice(text);
 
 		private static void PruneOldCheckpoints(string protectedPath = null)
 		{
@@ -219,6 +261,28 @@ namespace ONI_Together.ServerMode
 			catch (System.Exception ex)
 			{
 				DebugConsole.LogWarning($"[QuickSL] PruneOldCheckpoints failed: {ex.Message}");
+			}
+			DeleteStaleWorkFiles();
+		}
+
+		/// <summary>Files a rollback or a checkpoint copy left behind when it was cut off: no list shows them and nothing else removes them.</summary>
+		private static void DeleteStaleWorkFiles()
+		{
+			try
+			{
+				string dir = GetCheckpointDir();
+				if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+					return;
+				var before = System.DateTime.UtcNow.AddDays(-1);
+				foreach (string file in Directory.GetFiles(dir))
+				{
+					if (QuickCheckpointRules.IsWorkFile(Path.GetFileName(file)) && File.GetLastWriteTimeUtc(file) < before)
+						VerifiedSave.TryDelete(file);
+				}
+			}
+			catch (System.Exception ex)
+			{
+				DebugConsole.LogWarning($"[QuickSL] Removing stale work files failed: {ex.Message}");
 			}
 		}
 
@@ -361,6 +425,8 @@ namespace ONI_Together.ServerMode
 				var after = new FileInfo(save.Path);
 				if (!after.Exists || after.Length != length || after.LastWriteTimeUtc != writeTime || new FileInfo(part).Length != length)
 					throw new IOException("the save was rewritten while it was copied");
+				if (!Shared.SharedUniverse.SaveFileVerifier.VerifySaveFile(part, out string damage))
+					throw new IOException("the recent save is damaged: " + damage);
 				if (timeline != null)
 					Shared.SharedUniverse.CheckpointTimelineMeta.SaveSidecar(finalPath, timeline);
 				File.Move(part, finalPath);
@@ -424,6 +490,11 @@ namespace ONI_Together.ServerMode
 				error = "a reload or hard sync is already in progress";
 				return false;
 			}
+			if (ONI_Together.SharedUniverse.LiveWorldSwapService.IsSwapInProgress)
+			{
+				error = "a live world rollback is running";
+				return false;
+			}
 			if (string.IsNullOrEmpty(checkpointPath) || !File.Exists(checkpointPath))
 			{
 				error = "checkpoint file not found";
@@ -441,6 +512,12 @@ namespace ONI_Together.ServerMode
 			QuickCheckpointScreen.Close("reload");
 			PauseScreen.Instance?.Show(false);
 			CoroutineRunner.RunOne(ReloadHostCoroutine(checkpointPath, activeSave, savePreReloadBackup: true, customLabel: null, deleteSourceAfterCopy: false));
+			// As below: the checks and the copy ran at once.
+			if (!IsReloading)
+			{
+				error = "the save could not be put in place (see the log)";
+				return false;
+			}
 			return true;
 		}
 
@@ -448,7 +525,8 @@ namespace ONI_Together.ServerMode
 		/// Executes the battle-tested Quick SL host+client reload for a pre-spliced single-world rollback save.
 		/// Caller (<see cref="ONI_Together.SharedUniverse.SingleWorldRollbackService"/>) has already captured the PreReload backup L (T1).
 		/// </summary>
-		public static bool ReloadSplicedCheckpoint(string splicedPath, string overlayLabel, out string error)
+		/// <param name="keepSource">The file is a checkpoint of its own, not a spliced work file to delete after the load.</param>
+		public static bool ReloadSplicedCheckpoint(string splicedPath, string overlayLabel, out string error, bool keepSource = false)
 		{
 			error = string.Empty;
 			if (!MultiplayerSession.IsHost || !MultiplayerSession.InActiveSession || !Utils.IsInGame())
@@ -459,6 +537,11 @@ namespace ONI_Together.ServerMode
 			if (IsReloading || GameServerHardSync.IsHardSyncInProgress)
 			{
 				error = "a reload or hard sync is already in progress";
+				return false;
+			}
+			if (ONI_Together.SharedUniverse.LiveWorldSwapService.IsSwapInProgress)
+			{
+				error = "a live world rollback is running";
 				return false;
 			}
 			if (string.IsNullOrEmpty(splicedPath) || !File.Exists(splicedPath))
@@ -477,7 +560,13 @@ namespace ONI_Together.ServerMode
 			IsReloading = true;
 			QuickCheckpointScreen.Close("single-world-reload");
 			PauseScreen.Instance?.Show(false);
-			CoroutineRunner.RunOne(ReloadHostCoroutine(splicedPath, activeSave, savePreReloadBackup: false, customLabel: overlayLabel, deleteSourceAfterCopy: true));
+			CoroutineRunner.RunOne(ReloadHostCoroutine(splicedPath, activeSave, savePreReloadBackup: false, customLabel: overlayLabel, deleteSourceAfterCopy: !keepSource));
+			// The checks and the copy ran at once; when they failed, no reload is coming.
+			if (!IsReloading)
+			{
+				error = "the save could not be put in place (see the log)";
+				return false;
+			}
 			return true;
 		}
 
@@ -498,21 +587,32 @@ namespace ONI_Together.ServerMode
 					SaveCheckpoint(QuickCheckpointKind.PreReload, silent: true, protectedPath: fullSrc);
 				}
 
-				// Validate and copy BEFORE notifying/disconnecting clients so a missing/locked file never kicks players.
+				// Validate and copy BEFORE notifying/disconnecting clients so a missing/locked/damaged file never kicks players.
 				if (!File.Exists(fullSrc))
 					throw new FileNotFoundException($"Checkpoint file missing before reload: {fullSrc}", fullSrc);
+				if (!Shared.SharedUniverse.SaveFileVerifier.VerifySaveFile(fullSrc, out string damage))
+					throw new IOException($"{fileName} is damaged: {damage}");
+				MoonoDedicatedBridge.WaitAllBackgroundSaves(); // a save still being written must not land on top of the copy
 
 				if (!string.Equals(fullSrc, fullDst, System.StringComparison.OrdinalIgnoreCase))
 				{
 					string dstDir = Path.GetDirectoryName(fullDst);
 					if (!string.IsNullOrEmpty(dstDir))
 						Directory.CreateDirectory(dstDir);
-					File.Copy(fullSrc, fullDst, overwrite: true);
-					if (deleteSourceAfterCopy)
+					// Beside the active save first, then in its place in one step: a full disk or a crash leaves the old save.
+					string incoming = fullDst + VerifiedSave.TempSuffix;
+					VerifiedSave.TryDelete(incoming);
+					try
 					{
-						try { File.Delete(fullSrc); }
-						catch { }
+						File.Copy(fullSrc, incoming);
+						VerifiedSave.MoveIntoPlace(incoming, fullDst, keepBackup: true);
 					}
+					finally
+					{
+						VerifiedSave.TryDelete(incoming);
+					}
+					if (deleteSourceAfterCopy)
+						_deleteWhenLoaded = fullSrc;
 				}
 
 				string label = !string.IsNullOrEmpty(customLabel) ? customLabel : FormatLabel(checkpointPath);
@@ -520,14 +620,18 @@ namespace ONI_Together.ServerMode
 				string hostMsg = string.Format(SM.QUICK_SL_HOST_RELOADING, label);
 
 				MultiplayerOverlay.Show(hostMsg);
+				ReturningPlayers.ExpectEverybodyBack();
 				PacketSender.SendToAllClients(new HostReloadingPacket(clientMsg));
 			}
 			catch (System.Exception ex)
 			{
 				IsReloading = false;
+				ReturningPlayers.Clear();
+				_deleteWhenLoaded = null;
 				MultiplayerPauseHold.Release(PauseHoldReason.HardSync);
 				MultiplayerOverlay.Close();
-				DebugConsole.LogWarning($"[QuickSL] Pre-reload prepare failed: {ex}");
+				DebugConsole.LogError($"[QuickSL] Pre-reload prepare failed: {ex}");
+				NotifyChat($"读档没有开始：{ex.Message}");
 				yield break;
 			}
 
@@ -543,14 +647,19 @@ namespace ONI_Together.ServerMode
 				MultiplayerSession.PlayerCursors.Clear();
 				SaveHelper.CloseWorldUiBeforeReload();
 
+				// A checkpoint copied from an autosave says so in its header, and the game then moves the active save path to
+				// save_files/<colony name>/; the colony keeps saving where it did.
+				HostLoadRecovery.ExpectedActivePath = fullDst;
 				DebugConsole.Log($"[QuickSL] Calling LoadScreen.DoLoad({fullDst})");
 				LoadScreen.DoLoad(fullDst);
 			}
 			catch (System.Exception ex)
 			{
+				HostLoadRecovery.ExpectedActivePath = null;
 				ONI_Together.SharedUniverse.WorldTimelineService.ClearHotReloadTransition();
 				MultiplayerSession.ShouldHostAfterLoad = false;
 				IsReloading = false;
+				ReturningPlayers.Clear();
 				MultiplayerPauseHold.Release(PauseHoldReason.HardSync);
 				MultiplayerOverlay.Close();
 				DebugConsole.LogWarning($"[QuickSL] Reload failed: {ex}");
@@ -563,11 +672,14 @@ namespace ONI_Together.ServerMode
 				return;
 			if (IsReloading || GameServerHardSync.IsHardSyncInProgress)
 				return;
+			HostLoadRecovery.PostNoticeIfDue();
+			ReturningPlayers.Tick();
+			ONI_Together.Networking.Synchronization.ReliableBacklogGuard.Tick();
 
-			// Auto-checkpoint cadence check
+			// Auto-checkpoint cadence check (not while a planet is being rolled back in place: it stays due)
 			var clock = GameClock.Instance;
 			var speed = SpeedControlScreen.Instance;
-			if (clock != null && speed != null)
+			if (clock != null && speed != null && !ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked)
 			{
 				ConsumeAdoptResult();
 				if (!_adoptInFlight && Scheduler.ShouldAutoSave(CurrentInterval, clock.GetTime(), Time.unscaledDeltaTime, speed.IsPaused))

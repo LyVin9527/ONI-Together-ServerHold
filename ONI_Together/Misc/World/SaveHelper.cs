@@ -444,6 +444,7 @@ public static class SaveHelper
 		IReader reader = new FastReader(saveBytes);
 		//read the gameInfo to advance the filereader
 		SaveGame.GameInfo gameInfo = SaveGame.GetHeader(reader, out SaveGame.Header header, "MP-Mod-Server-Save");
+		GameBuild.NoteHostBuild(header.buildVersion);
 		///check if all dlcs of the savegame are currently active
 
 
@@ -522,7 +523,9 @@ public static class SaveHelper
 		using var _ = Profiler.Scope();
 
 		var path = SaveLoader.GetActiveSaveFilePath();
-		SaveLoader.Instance.Save(path); // Saves current state to that file
+		// Saves current state to that file. A failed write must neither cost the colony's save nor go out to everyone.
+		if (!ONI_Together.ServerMode.VerifiedSave.Write(path, keepBackup: true, out string error))
+			throw new IOException(error);
 		ONI_Together.Networking.Synchronization.CellDeltaSyncer.OnTransferSaveTaken(forPlayer, playerKey); // M5: the joiner's cell baseline
 		return File.ReadAllBytes(path);
 	}

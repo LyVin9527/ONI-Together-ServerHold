@@ -419,7 +419,7 @@ function Show-HostingGuide {
     Write-Host '   - 若跨公网直连，请在路由器将上述端口转发到本机（或改用 Tailscale/ZeroTier 组网）。'
     Write-Host ''
     Write-Host '3. 运行时兼容：原版 Unity Mono 与 OniMoono 支持跨运行时互通（协议号与 Mod 版本必须一致）。'
-    Write-Host "4. 身份迁移：独立 staticID 为 $ModStaticId；旧版 mods/config/ONI_Together/player_key.txt 会在首次启动时自动复制迁移。"
+    Write-Host "4. 身份与配置：独立 staticID 为 $ModStaticId；设置与 player_key.txt 保持在 mods/config/ONI_Together/（无需迁移）。"
     Write-Host '================================================' -ForegroundColor Cyan
 }
 

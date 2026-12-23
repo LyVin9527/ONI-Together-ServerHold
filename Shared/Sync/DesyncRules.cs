@@ -5,8 +5,9 @@ namespace Shared.Sync
 {
     /// <summary>
     /// Client: what a spawn does with a removal of the same NetId that arrived before it.
-    /// Reliable packets share one ordered channel, so a removal can only precede the spawn of the same object
-    /// when the spawn was parked (DeferredDrops holds a drop up to 3 s while its cell is still solid here).
+    /// The removal of a loose item takes the lane of its spawn (RemovalBroadcastRules.OnEventLane), so it can only precede
+    /// the spawn of the same object when the spawn was parked (DeferredDrops holds a drop up to 3 s while its cell is still
+    /// solid here).
     /// Deterministic NetIds come back for the next object in the same cell (an ore pile, a pump's gas chunk, a
     /// meteor's debris), so a removal queued for an object this client never had used to destroy that next,
     /// unrelated object (or keep it out of its storage) when it spawned (2026-12-14: 401 of 578 queued removals
@@ -94,6 +95,17 @@ namespace Shared.Sync
                 return false;
             return true;
         }
+
+        /// <summary>A store that was sent longer ago than this has arrived.</summary>
+        public const double StoreSettleSeconds = 5.0;
+
+        /// <summary>
+        /// The lane the removal takes. A loose item is announced on the event lane: on the default one its removal could
+        /// overtake the spawn (which then left an item the host does not have) or come late and take the next item with that
+        /// NetId. An item in a storage came and goes with storage packets, on the default lane; and one that was in a storage a
+        /// moment ago (what a conveyor chute drops on a pile) still follows them, or a late store would bring it back.
+        /// </summary>
+        public static bool OnEventLane(bool inStorage, double secondsSinceStored) => !inStorage && secondsSinceStored > StoreSettleSeconds;
     }
 
     /// <summary>

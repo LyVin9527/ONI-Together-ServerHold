@@ -42,6 +42,7 @@ namespace ONI_Together.Networking.Transport.External
         private struct LoadingClientEntry
         {
             public ulong ClientId;
+            public string PlayerKey;
             public string PlayerName;
             public double MarkedAt;
         }
@@ -219,6 +220,7 @@ namespace ONI_Together.Networking.Transport.External
             string resolvedName = !string.IsNullOrEmpty(playerName)
                 ? playerName
                 : (MultiplayerSession.ConnectedPlayers.TryGetValue(clientId, out var p) ? p.PlayerName : $"Player {clientId}");
+            ONI_Together.SharedUniverse.PlayerIdentityService.TryGetPlayerKey(clientId, out string playerKey);
 
             double now = MonotonicClock.Seconds;
             for (int i = 0; i < _loadingClients.Count; i++)
@@ -229,6 +231,7 @@ namespace ONI_Together.Networking.Transport.External
                     _loadingClients[i] = new LoadingClientEntry
                     {
                         ClientId = clientId,
+                        PlayerKey = playerKey,
                         PlayerName = resolvedName,
                         MarkedAt = now
                     };
@@ -239,6 +242,7 @@ namespace ONI_Together.Networking.Transport.External
             _loadingClients.Add(new LoadingClientEntry
             {
                 ClientId = clientId,
+                PlayerKey = playerKey,
                 PlayerName = resolvedName,
                 MarkedAt = now
             });
@@ -309,6 +313,7 @@ namespace ONI_Together.Networking.Transport.External
                     var expired = _loadingClients[i];
                     DebugConsole.LogWarning($"[Transport-API] '{_provider.Id}' timed out waiting for loading client '{expired.PlayerName}' to reconnect ({timeoutSeconds:F0}s).");
                     JoinReplayManager.MarkFallbackRequired(expired.ClientId, null, expired.PlayerName, "loading-timeout");
+                    ReturningPlayers.TimedOut(expired.PlayerKey, expired.PlayerName);
                     _loadingClients.RemoveAt(i);
                     removedAny = true;
                 }

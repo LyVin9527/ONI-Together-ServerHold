@@ -127,7 +127,9 @@ namespace ONI_Together.Commands
 					}
 				}
 			});
-			if (stalePhantoms != null)
+			// Not while one of this client's own commands for a marker or site here is on its way (Cancel covers all of them): the
+			// host's state is from before it, and what looks like a leftover is what the host is about to place.
+			if (stalePhantoms != null && !CommandClient.Table.HasNewerTouching(cell, 0, PlayerCommandKind.Cancel))
 			{
 				for (int i = 0; i < stalePhantoms.Count; i++)
 				{

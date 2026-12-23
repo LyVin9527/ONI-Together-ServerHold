@@ -506,6 +506,14 @@ namespace ONI_Together.Commands
 
 		public override bool CanLink(GameObject local, byte[] hostState) => SitePlacer.CanLinkKind(local, hostState);
 
+		public override bool RestoreMissing(int cell, byte[] header, byte[] data, byte[] hostState)
+		{
+			if (hostState == null || hostState.Length == 0 || hostState[0] != 1 || !TryOrder(data, out var order, out var def))
+				return false;
+			order.Instant = false;
+			return SitePlacer.Place(def, cell, order, out _, out _) != null;
+		}
+
 		public override void Converge(int cell, byte[] header, byte[] data, byte[] state, byte[] extra, int netId)
 		{
 			if (!TryOrder(data, out var order, out var def))
@@ -598,6 +606,8 @@ namespace ONI_Together.Commands
 		{
 			public BuildingDef Def;
 			public HashSet<int> Obstacles;
+			/// <summary>The path's planet is being rolled back in place: nothing was built.</summary>
+			public bool Held;
 		}
 
 		public override void ApplyOnHost(HostApplyContext context)
@@ -627,7 +637,10 @@ namespace ONI_Together.Commands
 			context.Before = new byte[payload.Entries.Count][];
 			for (int i = 0; i < payload.Entries.Count; i++)
 				context.Before[i] = Grid.IsValidCell(payload.Entries[i].Cell) ? Core(def, payload.Entries[i].Cell) : new byte[] { 0 };
-			context.Custom = new PathApply { Def = def, Obstacles = obstacles };
+			bool held = CommandHost.IsHeldBySwap(scopeCell);
+			context.Custom = new PathApply { Def = def, Obstacles = obstacles, Held = held };
+			if (held)
+				return;
 
 			using (ToolScopes.ActiveWorldOf(scopeCell))
 			{
@@ -671,11 +684,13 @@ namespace ONI_Together.Commands
 					context.Builder.Rejected(i, cell, CommandReason.Obstacle, null, core, null, netId);
 				else if (Blob.Equal(entry.Predicted, core))
 					context.Builder.Matched(i, cell, netId);
+				else if (path.Held)
+					context.Builder.Rejected(i, cell, CommandReason.HostState, CommandHost.HeldBySwapText, core, null, netId);
 				else if (Classify(entry.Predicted, core) == CellResult.Rejected)
 					context.Builder.Rejected(i, cell, CommandReason.InvalidLocation, null, core, null, netId);
 				else
 					context.Builder.Diverged(i, cell, core, null, netId);
-				if (!Blob.Equal(context.Before[i], core))
+				if (!path.Held && !Blob.Equal(context.Before[i], core))
 					context.Forward.Add(new AppliedEntry { Cell = cell, Data = entry.Data, State = core, NetId = netId });
 			}
 		}

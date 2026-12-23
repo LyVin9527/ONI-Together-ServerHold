@@ -71,9 +71,12 @@ namespace ONI_Together.Commands
 		public CommandReason Reason;
 		public string Text;
 		public UnityEngine.GameObject Created;
+		/// <summary>Refused without looking at the cell: its planet is being rolled back in place (nothing to forward).</summary>
+		public bool Held;
 
 		public static EntryApply Ok(UnityEngine.GameObject created = null) => new EntryApply { Created = created };
 		public static EntryApply Refused(CommandReason reason, string text = null) => new EntryApply { Reason = reason, Text = text };
+		public static EntryApply HeldBySwap() => new EntryApply { Reason = CommandReason.HostState, Text = CommandHost.HeldBySwapText, Held = true };
 	}
 
 	/// <summary>
@@ -128,6 +131,12 @@ namespace ONI_Together.Commands
 		/// <summary>Whether <paramref name="local"/> is the same kind of object as the host's in <paramref name="hostState"/> (core blob).</summary>
 		public virtual bool CanLink(UnityEngine.GameObject local, byte[] hostState) => true;
 
+		/// <summary>
+		/// Client: the host has the object of this accepted entry and this client has none (any more). Makes it again when
+		/// <paramref name="hostState"/> and the entry's data say how; false when they do not.
+		/// </summary>
+		public virtual bool RestoreMissing(int cell, byte[] header, byte[] data, byte[] hostState) => false;
+
 		public virtual void ApplyOnHost(HostApplyContext context)
 		{
 			var payload = context.Payload;
@@ -143,6 +152,11 @@ namespace ONI_Together.Commands
 					if (!Grid.IsValidCell(cell))
 					{
 						context.Applied[i] = EntryApply.Refused(CommandReason.InvalidLocation, "invalid cell");
+						continue;
+					}
+					if (CommandHost.IsHeldBySwap(cell))
+					{
+						context.Applied[i] = EntryApply.HeldBySwap();
 						continue;
 					}
 					context.Before[i] = ReadCore(cell, payload.Header, entry.Data);
@@ -183,6 +197,8 @@ namespace ONI_Together.Commands
 				CellResult kind = Blob.Equal(entry.Predicted, core) ? CellResult.Matched : Classify(entry.Predicted, core, entry.Data);
 				if (applied.Reason == CommandReason.Obstacle)
 					kind = CellResult.Rejected; // an obstacle refuses the entry even when the cell already looked right
+				else if (applied.Held && kind != CellResult.Matched)
+					kind = CellResult.Rejected; // tell the player instead of correcting the cell silently
 				byte[] extra = kind == CellResult.Matched ? null : ReadExtra(cell, payload.Header, entry.Data, core);
 
 				switch (kind)
@@ -200,7 +216,7 @@ namespace ONI_Together.Commands
 				}
 
 				// Other clients only need the cells the command changed on the host.
-				if (!Blob.Equal(context.Before[i], core))
+				if (!applied.Held && !Blob.Equal(context.Before[i], core))
 					context.Forward.Add(new AppliedEntry { Cell = cell, Data = entry.Data, State = core, Extra = extra ?? ReadExtra(cell, payload.Header, entry.Data, core), NetId = netId });
 			}
 		}

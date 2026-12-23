@@ -203,6 +203,8 @@ namespace ONI_Together.SharedUniverse
 			string path = a.Length > 1 ? string.Join(" ", a, 1, a.Length - 1) : SaveLoader.GetActiveSaveFilePath();
 			if (string.IsNullOrEmpty(path))
 				return "no active save file";
+			if (LiveWorldSwapService.SavesBlocked)
+				return "refused: a live world rollback is running or failed";
 			string saved = SaveLoader.Instance.Save(path, isAutoSave: false, updateSavePointer: true);
 			return $"saved {(string.IsNullOrEmpty(saved) ? path : saved)} claims={HomeClaimService.BuildInfo().ClaimedCount}";
 		}

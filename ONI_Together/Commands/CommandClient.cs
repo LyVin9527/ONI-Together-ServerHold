@@ -36,6 +36,8 @@ namespace ONI_Together.Commands
 			public byte[] HostState;
 			public int Frame;
 			public int Tries;
+			/// <summary>The object may be made again when it is missing here: nothing newer is known about the cell.</summary>
+			public bool Restorable;
 		}
 
 		public const double BatchSeconds = 0.025;
@@ -98,6 +100,8 @@ namespace ONI_Together.Commands
 		/// <summary>Adds one cell to the open batch (a new batch when the kind or header differs).</summary>
 		public static void Capture(PlayerCommandKind kind, byte[] header, int cell, byte[] data)
 		{
+			if (!CommandCaptureRules.MayCapture(ONI_Together.SharedUniverse.LiveWorldSwapGuard.InSyncWorkScope, CommandGuards.Applying))
+				return;
 			CommandRunner.Ensure();
 			if (_open != null && !_open.Batch.Accepts(kind, header))
 				Flush();
@@ -115,6 +119,8 @@ namespace ONI_Together.Commands
 		/// </summary>
 		public static void CaptureAll(PlayerCommandKind kind, byte[] header, IList<int> cells)
 		{
+			if (!CommandCaptureRules.MayCapture(ONI_Together.SharedUniverse.LiveWorldSwapGuard.InSyncWorkScope, CommandGuards.Applying))
+				return;
 			CommandRunner.Ensure();
 			Flush();
 			var outbox = new Outbox { Batch = new CommandBatch(kind, header, MonotonicClock.Seconds), LastCaptureFrame = Time.frameCount };
@@ -256,7 +262,8 @@ namespace ONI_Together.Commands
 					if (outcome.Result == CellResult.Matched)
 					{
 						if (outcome.NetId != 0 && cellHandler != null)
-							QueueLink(cellHandler, outcome.Cell, sent.Payload.Header, own.Data, outcome.NetId, own.Predicted);
+							QueueLink(cellHandler, outcome.Cell, sent.Payload.Header, own.Data, outcome.NetId, own.Predicted,
+								restorable: !_table.HasNewerTouching(outcome.Cell, result.Sequence, PlayerCommandKind.Cancel));
 						continue;
 					}
 					if (_table.HasNewerTouching(outcome.Cell, result.Sequence, result.Kind, sent.Part))
@@ -313,6 +320,15 @@ namespace ONI_Together.Commands
 				{
 					if (!Grid.IsValidCell(entry.Cell))
 						continue;
+					if (CommandAspectMap.Overlap(packet.Kind, PlayerCommandKind.Cancel))
+					{
+						// Newer than the answer whose object is still waiting to be linked in this cell.
+						for (int i = 0; i < _links.Count; i++)
+						{
+							if (_links[i].Cell == entry.Cell)
+								_links[i].Restorable = false;
+						}
+					}
 					// One of this client's own commands for the cell is still in flight; its result settles the cell.
 					if (_table.HasNewerTouching(entry.Cell, 0, packet.Kind))
 					{
@@ -361,9 +377,9 @@ namespace ONI_Together.Commands
 			}
 		}
 
-		private static void QueueLink(CellCommandHandler handler, int cell, byte[] header, byte[] data, int netId, byte[] hostState)
+		private static void QueueLink(CellCommandHandler handler, int cell, byte[] header, byte[] data, int netId, byte[] hostState, bool restorable = false)
 		{
-			_links.Add(new Link { Handler = handler, Cell = cell, Header = header, Data = data, NetId = netId, HostState = hostState, Frame = Time.frameCount });
+			_links.Add(new Link { Handler = handler, Cell = cell, Header = header, Data = data, NetId = netId, HostState = hostState, Frame = Time.frameCount, Restorable = restorable });
 		}
 
 		public static long LinkKindMismatches, LinkRefused;
@@ -412,6 +428,20 @@ namespace ONI_Together.Commands
 			{
 				if (++link.Tries < LinkTries)
 					return false;
+				if (go == null && link.Restorable && !_table.HasNewerTouching(link.Cell, 0, PlayerCommandKind.Cancel))
+				{
+					// It was taken away here before the host answered: make it again, once, and link that.
+					link.Restorable = false;
+					bool made;
+					using (CommandGuards.Apply())
+						made = link.Handler.RestoreMissing(link.Cell, link.Header, link.Data, link.HostState);
+					if (made)
+					{
+						link.Tries = 0;
+						link.Frame = Time.frameCount;
+						return false;
+					}
+				}
 				LinkMisses++;
 				return true;
 			}
@@ -455,7 +485,7 @@ namespace ONI_Together.Commands
 		/// A refused link means this client and the host disagree about what is in the cell: ask the host for the
 		/// cell's chunk (the entity reconciler's own request, at most once per chunk in <see cref="LinkResyncSeconds"/>).
 		/// </summary>
-		private static void RequestLinkResync(int cell)
+		internal static void RequestLinkResync(int cell)
 		{
 			try
 			{

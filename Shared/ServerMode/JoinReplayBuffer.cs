@@ -19,13 +19,42 @@ namespace Shared.ServerMode
         public readonly int PacketId;
         public readonly bool IsPriority;
         public readonly double RecordedAtSeconds;
+        /// <summary>Went out to the other clients on the event lane.</summary>
+        public readonly bool IsEventLane;
 
-        public JoinReplayPacketEntry(byte[] payload, int packetId, bool isPriority, double recordedAtSeconds)
+        public JoinReplayPacketEntry(byte[] payload, int packetId, bool isPriority, double recordedAtSeconds, bool isEventLane = false)
         {
             Payload = payload;
             PacketId = packetId;
             IsPriority = isPriority;
             RecordedAtSeconds = recordedAtSeconds;
+            IsEventLane = isEventLane;
+        }
+    }
+
+    /// <summary>
+    /// How long the event lane stays closed for a client after its join replay. The replay is one ordered burst on the default
+    /// lane, thousands of packets long at times. An event that happens right after it would overtake it on a lane of its own: a
+    /// critter that dies then would be born again by the replay. Until the burst is through, events queue behind it.
+    /// </summary>
+    public sealed class ReplayLaneHold
+    {
+        /// <summary>The queue only counts what waits for the send window; what is on its way gets this long to arrive.</summary>
+        public const double SettleSeconds = 1.0;
+        /// <summary>The queue is never empty for long: the world goes on, and the events themselves wait in it for a moment.</summary>
+        public const int NearlyEmpty = 8;
+
+        private double _throughSince = -1.0;
+
+        public bool Holds(int waitingOnDefaultLane, double now)
+        {
+            if (_throughSince < 0.0)
+            {
+                if (waitingOnDefaultLane > NearlyEmpty)
+                    return true;
+                _throughSince = now; // first in, first out: what waits there later came after the burst
+            }
+            return now - _throughSince < SettleSeconds;
         }
     }
 
@@ -71,7 +100,7 @@ namespace Shared.ServerMode
             return false;
         }
 
-        public bool TryEnqueue(byte[]? payload, int packetId, bool isPriority, double nowSeconds)
+        public bool TryEnqueue(byte[]? payload, int packetId, bool isPriority, double nowSeconds, bool isEventLane = false)
         {
             if (CheckExpiry(nowSeconds))
                 return false;
@@ -86,7 +115,7 @@ namespace Shared.ServerMode
                 return false;
             }
 
-            _entries.Enqueue(new JoinReplayPacketEntry(payload, packetId, isPriority, nowSeconds));
+            _entries.Enqueue(new JoinReplayPacketEntry(payload, packetId, isPriority, nowSeconds, isEventLane));
             TotalBytes = (int)nextBytes;
             return true;
         }

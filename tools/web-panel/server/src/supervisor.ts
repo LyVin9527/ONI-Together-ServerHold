@@ -37,6 +37,21 @@ export interface SupervisorOptions {
   bridgeBaseUrlOverride?: string;
 }
 
+/** Next to dedicated_server.json: the OP list the panel wrote into it last, and for which save. */
+const PANEL_OPS_FILE = 'dedicated_server.panel.json';
+
+/**
+ * The save's OP list with what `/op add|remove` changed in the game since the panel wrote its own (`written`): the game
+ * keeps such changes in dedicated_server.json only (`now`), and the panel writes that file anew for every start.
+ */
+export function mergeInGameOps(settings: string[], written: string[], now: string[]): string[] {
+  const merged = settings.filter((key) => !written.includes(key) || now.includes(key));
+  for (const key of now) {
+    if (!written.includes(key) && !merged.includes(key)) merged.push(key);
+  }
+  return merged;
+}
+
 export class ConflictError extends Error {
   public readonly statusCode = 409;
   constructor(message: string) {
@@ -225,11 +240,55 @@ export class ServerSupervisor {
     });
   }
 
+  /** Takes over OPs that were added or removed in the game, into the settings of the save that ran then. */
+  public adoptInGameOps(): void {
+    const runHome = this.getConfig().serverRunHome;
+    try {
+      const written = JSON.parse(fs.readFileSync(path.join(runHome, PANEL_OPS_FILE), 'utf8')) as {
+        saveId?: string | null;
+        adminPlayerKeys?: string[];
+      };
+      const now = JSON.parse(fs.readFileSync(path.join(runHome, 'dedicated_server.json'), 'utf8').replace(/^\uFEFF/, '')) as {
+        AdminPlayerKeys?: string[];
+      };
+      const meta = written.saveId ? this.saveLibrary.getSaveMeta(written.saveId) : null;
+      if (!meta || !Array.isArray(written.adminPlayerKeys) || !Array.isArray(now.AdminPlayerKeys)) return;
+      const before = meta.serverSettings?.adminPlayerKeys ?? [];
+      const merged = mergeInGameOps(before, written.adminPlayerKeys, now.AdminPlayerKeys);
+      if (merged.join('\n') === before.join('\n')) return;
+      meta.serverSettings = { ...meta.serverSettings, adminPlayerKeys: merged };
+      this.saveLibrary.saveMeta(meta);
+    } catch {
+      // the panel's first start, or a file somebody broke by hand: nothing to take over
+    }
+  }
+
+  /**
+   * An engine that was already waiting in the main menu creates this world and goes on to serve it: what `/op` changes there
+   * from now on belongs to this save.
+   */
+  private claimOpsFor(saveId: string): void {
+    this.adoptInGameOps();
+    const runHome = this.getConfig().serverRunHome;
+    try {
+      const now = JSON.parse(fs.readFileSync(path.join(runHome, 'dedicated_server.json'), 'utf8').replace(/^\uFEFF/, '')) as {
+        AdminPlayerKeys?: string[];
+      };
+      writeFileAtomic(
+        path.join(runHome, PANEL_OPS_FILE),
+        JSON.stringify({ saveId, adminPlayerKeys: now.AdminPlayerKeys ?? [] }, null, 2) + '\n',
+      );
+    } catch {
+      // that engine was not started with settings of this panel
+    }
+  }
+
   /**
    * Builds the exact dedicated_server.json schema consumed by Shared.ServerMode.DedicatedServerConfigData.
    */
   public writeDedicatedServerJson(opts: {
     mode: 'standby' | 'active';
+    saveId?: string;
     savePath?: string;
     serverName?: string;
     overrides?: SaveServerSettings;
@@ -267,11 +326,15 @@ export class ServerSupervisor {
 
     const jsonPath = path.join(cfg.serverRunHome, 'dedicated_server.json');
     writeFileAtomic(jsonPath, JSON.stringify(payload, null, 2) + '\n');
+    writeFileAtomic(
+      path.join(cfg.serverRunHome, PANEL_OPS_FILE),
+      JSON.stringify({ saveId: opts.saveId ?? null, adminPlayerKeys: payload.AdminPlayerKeys }, null, 2) + '\n',
+    );
     return jsonPath;
   }
 
   public async startSave(saveId: string, opts?: { switchIfRunning?: boolean }): Promise<SupervisorStatus> {
-    const meta = this.saveLibrary.getSaveMeta(saveId);
+    let meta = this.saveLibrary.getSaveMeta(saveId);
     if (!meta) throw new Error(`存档 '${saveId}' 不存在`);
 
     if (this.activeSaveId === saveId && (this.mode === 'running' || this.mode === 'starting')) {
@@ -299,8 +362,13 @@ export class ServerSupervisor {
       throw new Error(`存档文件不存在: ${activeSavPath || '(未设置 activeSaveRelPath)'}`);
     }
 
+    // Only here, where the file is written anew at once: taken over from a server that goes on running, the list would be
+    // compared with an outdated one the next time, and an OP removed since would come back.
+    this.adoptInGameOps();
+    meta = this.saveLibrary.getSaveMeta(saveId) ?? meta;
     this.writeDedicatedServerJson({
       mode: 'active',
+      saveId,
       savePath: activeSavPath,
       serverName: meta.serverSettings?.serverName || meta.name,
       overrides: meta.serverSettings,
@@ -371,8 +439,10 @@ export class ServerSupervisor {
     }
 
     if (!this.childProc || this.childProc.exitCode !== null) {
+      this.adoptInGameOps();
       this.writeDedicatedServerJson({
         mode: 'standby',
+        saveId: opts?.preserveWorldgenForSaveId,
         serverName: opts?.serverName,
         overrides: opts?.overrides,
       });
@@ -604,6 +674,7 @@ export class ServerSupervisor {
       if (!ready) {
         throw new Error('游戏引擎桥接未在线，且未能启动待机主菜单引擎（请确认服务器上的 OniMoono.exe 与游戏目录路径）');
       }
+      this.claimOpsFor(meta.id);
 
       // Restore worldgen tracking cleanly before calling bridge
       this.mode = 'worldgen';

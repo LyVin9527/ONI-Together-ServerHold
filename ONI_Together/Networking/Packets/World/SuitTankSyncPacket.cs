@@ -414,7 +414,14 @@ namespace ONI_Together.Networking.Packets.World
 
 		private void CheckPhantomSuits(float now)
 		{
-			_phantomTimer += Time.unscaledDeltaTime;
+			float frame = Time.unscaledDeltaTime;
+			if (frame > SuitPhantomGuard.StallSeconds)
+			{
+				// This client hung. The host went on reporting its suits, only the packets wait: the time does not count as silence.
+				foreach (int netId in new List<int>(_lastHeard.Keys))
+					_lastHeard[netId] = Mathf.Min(now, _lastHeard[netId] + frame);
+			}
+			_phantomTimer += frame;
 			if (_phantomTimer < PHANTOM_CHECK_SECONDS)
 				return;
 			_phantomTimer = 0f;
@@ -425,7 +432,8 @@ namespace ONI_Together.Networking.Packets.World
 				_lastAnyHeardAt,
 				_lastSwapCompletedAt,
 				PHANTOM_SECONDS,
-				HOST_SILENCE_PAUSE_SECONDS))
+				HOST_SILENCE_PAUSE_SECONDS,
+				frame))
 			{
 				return;
 			}

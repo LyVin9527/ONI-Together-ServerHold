@@ -19,10 +19,13 @@ namespace ONI_Together.SharedUniverse
 	internal static class SharedUniverseNewGamePatch
 	{
 		[HarmonyPriority(Priority.First)]
-		public static void Prefix()
+		public static void Prefix(SaveLoader __instance)
 		{
 			try
 			{
+				// Not a new game: a save failed to load (SaveLoaderPatch refuses the fallback for a host).
+				if (__instance.saveFileCorrupt || !string.IsNullOrEmpty(SaveLoader.GetActiveSaveFilePath()))
+					return;
 				if (!MultiplayerSession.ShouldHostAfterLoad || NewUniverseFlow.Running || !HostFlowSwitch.On)
 					return;
 				string cluster = SharedUniverseState.CurrentClusterId();

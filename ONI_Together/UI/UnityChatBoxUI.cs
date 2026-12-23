@@ -197,7 +197,8 @@ namespace ONI_Together.UI
 
 			var drag = transform.Find("TopBar").gameObject.AddOrGet<DraggablePanel>();
 			drag.Target = transform;
-			drag.OnDragged = OnMoved;
+			drag.OnDragged = KeepOnScreen;
+			drag.OnDropped = SaveChatWindowPos;
 
 			var resize = transform.Find("ResizeKnob").gameObject.AddOrGet<ResizeDragKnob>();
 			resize.Target = transform;
@@ -355,6 +356,12 @@ namespace ONI_Together.UI
 
 		void OnMoved()
 		{
+			KeepOnScreen();
+			SaveChatWindowPos();
+		}
+
+		void KeepOnScreen()
+		{
 			var pos = transform.localPosition;
 			var canvas = transform.GetComponentInParent<Canvas>().pixelRect;
 			var scale = transform.GetComponentInParent<CanvasScaler>().scaleFactor;
@@ -375,8 +382,6 @@ namespace ONI_Together.UI
 			pos.y = Mathf.Clamp(pos.y, lowerBoundY, upperBoundY);
 			pos.x = Mathf.Clamp(pos.x, lowerBoundX, upperBoundX);
 			transform.SetLocalPosition(pos);
-
-			SaveChatWindowPos();
 		}
 		void OnResetSize(bool _ = false)
 		{

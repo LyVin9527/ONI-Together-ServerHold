@@ -32,6 +32,20 @@ namespace ONI_Together.Networking.Transfer
 
 		private static readonly System.Collections.Generic.List<(IPAddress Address, IPAddress Mask)> CachedLocalSubnets = BuildLocalIpv4Subnets();
 
+		/// <summary>The client is on this machine or in the network of one of its cards: what it gets does not use the upload.</summary>
+		internal static bool IsLanClient(ulong clientId)
+		{
+			try
+			{
+				return MultiplayerSession.GetPlayer(clientId)?.Connection is LiteNetLib.NetPeer peer
+					&& TcpTransferPacer.IsSameLanSubnetOrLoopback(peer.Address, CachedLocalSubnets);
+			}
+			catch (Exception)
+			{
+				return false;
+			}
+		}
+
 		private static System.Collections.Generic.List<(IPAddress Address, IPAddress Mask)> BuildLocalIpv4Subnets()
 		{
 			var list = new System.Collections.Generic.List<(IPAddress, IPAddress)>();

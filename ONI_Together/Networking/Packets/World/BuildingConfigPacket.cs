@@ -76,10 +76,6 @@ namespace ONI_Together.Networking.Packets.World
 			return null;
 		}
         
-		// Delay refreshing because things like storage lockers cause lag
-		private static float _lastRefreshTime = -999f;
-        private const float REFRESH_COOLDOWN = 0.1f; // ~30 frames at 60fps, consistent regardless of FPS
-
         public void Serialize(BinaryWriter writer)
 		{
 			using var _ = Profiler.Scope();
@@ -126,6 +122,12 @@ namespace ONI_Together.Networking.Packets.World
 				return;
 
 			//DebugConsole.Log($"[BuildingConfigPacket] Received a config update packet. NetId={NetId}, Cell={Cell}");
+
+			// Applying a change that is older than this player's own one would leave the old value here for good: the host's answer
+			// to the own one only says that it got what this client predicted. (An echoed setting is not applied before this.)
+			if (MultiplayerSession.IsClient && !InteractionAndDlcHandler.NeedsEchoToSender(ConfigHash)
+				&& ONI_Together.Commands.SettingCommandHandler.IsOwnChangePending(this))
+				return;
 
 			// UprootPlant / CancelUprootPlant packets target plants by Cell with NetId == 0. Never fall through to
 			// ObjectLayer.Building or OverrideNetId(0) on a construction site sitting over the plant.
@@ -370,32 +372,6 @@ namespace ONI_Together.Networking.Packets.World
 			return null;
 		}
 
-        private void RefreshSideScreenIfOpen(GameObject go)
-        {
-            using var _ = Profiler.Scope();
-            if (go == null) return;
-
-            try
-            {
-                if (Utils.IsAnyTextInputFocused()) return;
-
-                // Only consume the refresh cooldown when the target is actually open/selected so
-                // background BuildingHP/StateMachine packets cannot starve the active SideScreen.
-                if (ONI_Together.Patches.World.SideScreen.ReceptacleSideScreenSync.TryRefreshOpenSideScreen(go))
-                    return;
-                if (!go.TryGetComponent<KSelectable>(out var selectable) || SelectTool.Instance == null || SelectTool.Instance.selected != selectable)
-                    return;
-
-                if (Time.unscaledTime - _lastRefreshTime < REFRESH_COOLDOWN) return;
-                _lastRefreshTime = Time.unscaledTime;
-
-                SelectTool.Instance.Select(null, true);
-                SelectTool.Instance.Select(selectable, true);
-            }
-            catch (System.Exception e)
-            {
-                DebugConsole.Log($"[BuildingConfigPacket] UI refresh failed: {e.Message}");
-            }
-        }
+        private void RefreshSideScreenIfOpen(GameObject go) => ONI_Together.Patches.World.SideScreen.SideScreenRefresh.Request(go, ConfigHash);
     }
 }

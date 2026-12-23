@@ -136,6 +136,9 @@ namespace Shared.Sync
 	/// <summary>Decides when a client may strip a worn suit that has not been reported by the host.</summary>
 	public static class SuitPhantomGuard
 	{
+		/// <summary>A frame longer than this was a hang: what the host sent in the meantime is still being worked through.</summary>
+		public const float StallSeconds = 5f;
+
 		public static bool ShouldRunCheck(
 			bool isSwapping,
 			float now,
@@ -143,9 +146,10 @@ namespace Shared.Sync
 			float lastAnyHeardAt,
 			float lastSwapCompletedAt,
 			float phantomSeconds,
-			float hostSilencePauseSeconds)
+			float hostSilencePauseSeconds,
+			float lastFrameSeconds = 0f)
 		{
-			if (isSwapping)
+			if (isSwapping || lastFrameSeconds > StallSeconds)
 				return false;
 			if (inGameSince < 0f || now - inGameSince < phantomSeconds)
 				return false;

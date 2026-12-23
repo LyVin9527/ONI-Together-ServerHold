@@ -80,34 +80,119 @@ namespace ONI_Together.SharedUniverse
 		private static readonly FieldInfo? LogicPressSamplesField = typeof(LogicPressureSensor).GetField("samples", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly FieldInfo? LogicPressIdxField = typeof(LogicPressureSensor).GetField("sampleIdx", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly FieldInfo? GeoTunerSwitchChoreField = typeof(GeoTuner.Instance).GetField("switchGeyserChore", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+		private static readonly FieldInfo? LogicOpInfoStatusItemField = typeof(LogicOperationalController).GetField("infoStatusItem", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly MethodInfo? EntombedRemoveItemMethod =
 			typeof(EntombedItemManager).GetMethod("RemoveItem", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-		private static readonly MethodInfo? EntombedPopulateVisualizersMethod =
-			typeof(EntombedItemManager).GetMethod("PopulateEntombedItemVisualizers", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly MethodInfo? WorldGenAddSpawnableMethod =
 			typeof(WorldGenSpawner).GetMethod("AddSpawnable", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly MethodInfo? UnstableGroundSpawnOldMethod =
 			typeof(UnstableGroundManager).GetMethod("SpawnOld", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly FieldInfo? FallingWaterInstanceField =
 			typeof(FallingWater).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
-		private static readonly MethodInfo? GameStepTheSimMethod =
-			typeof(Game).GetMethod("StepTheSim", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 		private static readonly FieldInfo? StandardWorkerPasserbyReactableField =
 			typeof(StandardWorker).GetField("passerbyReactable", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
+		private static bool _membersChecked;
+
+		/// <summary>
+		/// A game update can rename a private member that is reached by name here; its use is then skipped without a trace.
+		/// Names the missing ones once per process, before the first swap.
+		/// </summary>
+		private static void CheckReflectionMembers()
+		{
+			if (_membersChecked)
+				return;
+			_membersChecked = true;
+			var missing = new List<string>();
+			void Need(object? member, string name)
+			{
+				if (member == null)
+					missing.Add(name);
+			}
+			Need(SimCellOccupierCallDestroyRef, "SimCellOccupier.callDestroy");
+			Need(ConduitThresholdUpdateMethod, "ConduitThresholdSensor.ConduitUpdate");
+			Need(ConduitElementUpdateMethod, "ConduitElementSensor.ConduitUpdate");
+			Need(LogicPropagateSignalsMethod, "LogicCircuitManager.PropagateSignals");
+			Need(LogicTempDirtyField, "LogicTemperatureSensor.dirty");
+			Need(LogicTempSamplesField, "LogicTemperatureSensor.temperatures");
+			Need(LogicTempCounterField, "LogicTemperatureSensor.simUpdateCounter");
+			Need(LogicElemSamplesField, "LogicElementSensor.samples");
+			Need(LogicElemIdxField, "LogicElementSensor.sampleIdx");
+			Need(LogicElemDesiredField, "LogicElementSensor.desiredElementIdx");
+			Need(LogicPressSamplesField, "LogicPressureSensor.samples");
+			Need(LogicPressIdxField, "LogicPressureSensor.sampleIdx");
+			Need(GeoTunerSwitchChoreField, "GeoTuner.Instance.switchGeyserChore");
+			Need(LogicOpInfoStatusItemField, "LogicOperationalController.infoStatusItem");
+			Need(EntombedRemoveItemMethod, "EntombedItemManager.RemoveItem");
+			Need(WorldGenAddSpawnableMethod, "WorldGenSpawner.AddSpawnable");
+			Need(UnstableGroundSpawnOldMethod, "UnstableGroundManager.SpawnOld");
+			Need(FallingWaterInstanceField, "FallingWater._instance");
+			Need(StandardWorkerPasserbyReactableField, "StandardWorker.passerbyReactable");
+			if (missing.Count > 0)
+				DebugConsole.LogError($"[LiveWorldSwap] This game build lacks {missing.Count} member(s) the live rollback uses ({string.Join(", ", missing)}); the parts that need them are skipped.");
+		}
+
+		// Errors the game logged while the restored objects spawned (KMonoBehaviour.Spawn catches them and goes on).
+		private static int _spawnErrors;
+
+		private static void CountSpawnErrors(bool on)
+		{
+			Application.logMessageReceived -= OnLogDuringSpawn;
+			if (on)
+			{
+				_spawnErrors = 0;
+				Application.logMessageReceived += OnLogDuringSpawn;
+			}
+		}
+
+		private static void OnLogDuringSpawn(string message, string stackTrace, LogType type)
+		{
+			if (type == LogType.Exception || type == LogType.Error)
+				_spawnErrors++;
+		}
+
 		public static bool IsSwapInProgress => _isSwapRunning || LiveWorldSwapGuard.IsSwapping;
+
+		// Host: a swap failed after it had started to take a planet apart. That planet stays empty until a reload replaces the world.
+		private static bool _worldBroken;
+		private static int _brokenWorldId = -1; // set when no reload could be started either: the planet must not be resumed
+
+		/// <summary>
+		/// The running world is not whole (a planet is being replaced in place, or that failed): it must not be saved. The mod's
+		/// save entry points ask this; the game's own saves wait for the save blocker the host swap holds.
+		/// </summary>
+		public static bool SavesBlocked => IsSwapInProgress || _worldBroken;
+
+		/// <summary>What a player who wants to save is told while <see cref="SavesBlocked"/>.</summary>
+		public static string SavesBlockedText => _worldBroken && !IsSwapInProgress
+			? "有一颗星球回档失败，现在存盘会把这颗星写坏。请重新载入最近的检查点或存档。"
+			: "有星球正在回档，存档会不完整，请稍候几秒再试。";
 
 		public static int AllocateSwapId() => System.Threading.Interlocked.Increment(ref _nextSwapId);
 
 		public static void ResetOnLevelLoad()
 		{
 			_isSwapRunning = false;
+			_worldBroken = false;
+			_brokenWorldId = -1;
+			CountSpawnErrors(false);
 			_pendingClientSwaps.Clear();
 			_pendingAcksByWorld.Clear();
 			LiveWorldSwapGuard.EndSwap();
 		}
 
 		public static bool HasAnyPendingClientAcks => _pendingAcksByWorld.Count > 0;
+
+		/// <summary>A client still has to confirm a swap; confirmations that never come are given up after MaxAckWaitSeconds.</summary>
+		public static bool IsAnyClientApplyingSwap()
+		{
+			if (_pendingAcksByWorld.Count == 0)
+				return false;
+			bool any = false;
+			foreach (int world in new List<int>(_pendingAcksByWorld.Keys))
+				any |= IsWorldWaitingForClientAcks(world);
+			return any;
+		}
 
 		public static bool IsClientPendingSwapForWorld(ulong clientId, int worldId)
 		{
@@ -147,35 +232,39 @@ namespace ONI_Together.SharedUniverse
 			return false;
 		}
 
-		private static readonly Dictionary<Type, Func<object, int>?> PacketNetIdExtractorCache = new Dictionary<Type, Func<object, int>?>();
-		private static readonly string[] PacketNetIdFieldNames =
-		{
-			"NetId", "NetID", "MinionNetId", "TargetNetId", "EntityNetId", "BuildingNetId", "ObjectNetId", "WorkerNetId"
-		};
+		// What a packet type names (SwapPacketScopeRules): the NetId of an object, a cell, or neither.
+		private static readonly Dictionary<Type, (Func<object, int>? NetId, Func<object, int>? Cell)> PacketScopeGetters =
+			new Dictionary<Type, (Func<object, int>? NetId, Func<object, int>? Cell)>();
+		private static readonly HashSet<Type> ReportedUnknownScopes = new HashSet<Type>();
 
-		private static int ExtractPacketNetId(IPacket packet)
+		private static (Func<object, int>? NetId, Func<object, int>? Cell) PacketScopeOf(IPacket packet)
 		{
 			var type = packet.GetType();
-			if (!PacketNetIdExtractorCache.TryGetValue(type, out var getter))
+			if (!PacketScopeGetters.TryGetValue(type, out var scope))
+				PacketScopeGetters[type] = scope = (IntFieldGetter(type, SwapPacketScopeRules.NetIdFields), IntFieldGetter(type, SwapPacketScopeRules.CellFields));
+			return scope;
+		}
+
+		private static Func<object, int>? IntFieldGetter(Type type, string[] names)
+		{
+			for (int i = 0; i < names.Length; i++)
 			{
-				FieldInfo? field = null;
-				for (int i = 0; i < PacketNetIdFieldNames.Length; i++)
+				var field = type.GetField(names[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+				if (field == null || field.FieldType != typeof(int))
+					continue;
+				try
 				{
-					var f = type.GetField(PacketNetIdFieldNames[i], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-					if (f != null && f.FieldType == typeof(int))
-					{
-						field = f;
-						break;
-					}
+					// Asked for every packet and client while one is waited for: compiled, it does not box the value.
+					var packet = System.Linq.Expressions.Expression.Parameter(typeof(object), "packet");
+					var read = System.Linq.Expressions.Expression.Field(System.Linq.Expressions.Expression.Convert(packet, type), field);
+					return System.Linq.Expressions.Expression.Lambda<Func<object, int>>(read, packet).Compile();
 				}
-				if (field != null)
+				catch (Exception)
 				{
-					var captured = field;
-					getter = pkt => (int)captured.GetValue(pkt);
+					return packet => (int)field.GetValue(packet);
 				}
-				PacketNetIdExtractorCache[type] = getter;
 			}
-			return getter != null ? getter(packet) : 0;
+			return null;
 		}
 
 		private static int TryResolveEntityWorldId(GameObject? go)
@@ -183,6 +272,8 @@ namespace ONI_Together.SharedUniverse
 			var cur = go;
 			for (int hop = 0; hop < 4 && cur != null && !cur.IsNullOrDestroyed(); hop++)
 			{
+				if (cur.TryGetComponent<ClusterGridEntity>(out _))
+					return -1; // on the star map (its position says cell 0): a rollback of a planet leaves it alone
 				if (cur.TryGetComponent<MinionAssignablesProxy>(out var proxy) && proxy != null)
 				{
 					var target = proxy.GetTargetGameObject();
@@ -285,9 +376,18 @@ namespace ONI_Together.SharedUniverse
 				return IsClientPendingSwapForChunk(clientId, scsp.Chunk, scsp.GridWidth);
 			if (packet is IViewportCullable vp)
 				return IsClientPendingSwapForCell(clientId, vp.GetViewportCell());
-			int extractedNetId = ExtractPacketNetId(packet);
-			if (extractedNetId != 0)
-				return IsClientPendingSwapForNetId(clientId, extractedNetId);
+			var scope = PacketScopeOf(packet);
+			int netId = scope.NetId != null ? scope.NetId(packet) : 0;
+			// The object decides where it is known; its cell is for an object without a NetId, or one that is gone already.
+			if (netId != 0 && (scope.Cell == null || NetworkIdentityRegistry.Exists(netId)))
+				return IsClientPendingSwapForNetId(clientId, netId);
+			if (scope.Cell != null)
+			{
+				int cell = scope.Cell(packet);
+				return cell > 0 && IsClientPendingSwapForCell(clientId, cell); // 0: not filled in
+			}
+			if (scope.NetId == null && TestHarness.Enabled && !SwapPacketScopeRules.LetThrough.ContainsKey(packet.GetType().Name) && ReportedUnknownScopes.Add(packet.GetType()))
+				DebugConsole.Log($"[LiveWorldSwap] {packet.GetType().Name} goes to a client that still has the old planet: it names no object and no cell (told once per type).");
 			return false;
 		}
 
@@ -296,6 +396,8 @@ namespace ONI_Together.SharedUniverse
 			if (worldId < 0)
 				return false;
 			if (IsSwapInProgress && (LiveWorldSwapGuard.SwappingWorldId < 0 || LiveWorldSwapGuard.SwappingWorldId == worldId))
+				return true;
+			if (worldId == _brokenWorldId)
 				return true;
 			return IsWorldWaitingForClientAcks(worldId);
 		}
@@ -326,9 +428,14 @@ namespace ONI_Together.SharedUniverse
 			return true;
 		}
 
+		/// <param name="savedPrefabCounts">The planet's records in the save the payload was made from, per save group
+		/// (<see cref="TargetWorldLiveSwapExtract.LiveOwnedPrefabCounts"/>).</param>
+		/// <param name="preReloadPath">The save made right before the rollback: the second way out when the swap fails.</param>
 		public static bool TryStartHostLiveSwap(
 			LiveWorldSwapPayload payload,
+			IReadOnlyDictionary<string, int>? savedPrefabCounts,
 			Func<string?> buildFallbackSplicedSavePath,
+			string preReloadPath,
 			string overlayLabel,
 			out string error)
 		{
@@ -348,10 +455,83 @@ namespace ONI_Together.SharedUniverse
 				error = "null payload";
 				return false;
 			}
+			if (HasRocketOnWorld(payload.Rect, out string rocketName))
+			{
+				error = $"rocket '{rocketName}' stands on this planet";
+				return false;
+			}
+			// Nothing has been touched yet: what the teardown would destroy must be what the save handed over, prefab by prefab.
+			string mismatch = LiveWorldSwapRules.DescribeOwnershipMismatch(CountOwnedSaveRoots(payload.WorldId, payload.Rect), savedPrefabCounts);
+			if (mismatch.Length > 0)
+			{
+				error = $"live objects and save records of this planet differ: {mismatch}";
+				return false;
+			}
 
+			CheckReflectionMembers();
 			_isSwapRunning = true;
-			CoroutineRunner.RunOne(ExecuteHostSwapCoroutine(payload, buildFallbackSplicedSavePath, overlayLabel));
+			CoroutineRunner.RunOne(ExecuteHostSwapCoroutine(payload, buildFallbackSplicedSavePath, preReloadPath, overlayLabel));
 			return true;
+		}
+
+		/// <summary>
+		/// A rocket stands on the planet (one of its modules is inside the rect). Its modules cannot be destroyed and
+		/// respawned one by one: their cleanup deletes the interior world and then the craft itself, and only a full load
+		/// links modules to a craft again.
+		/// </summary>
+		internal static bool HasRocketOnWorld(WorldRect rect, out string rocketName)
+		{
+			rocketName = string.Empty;
+			var crafts = global::Components.Clustercrafts?.Items;
+			if (crafts == null)
+				return false;
+			for (int i = 0; i < crafts.Count; i++)
+			{
+				var craft = crafts[i];
+				var modules = craft != null && craft.ModuleInterface != null ? craft.ModuleInterface.ClusterModules : null;
+				if (modules == null)
+					continue;
+				for (int m = 0; m < modules.Count; m++)
+				{
+					var module = modules[m]?.Get();
+					if (module == null)
+						continue;
+					var pos = module.transform.position;
+					if (!rect.ContainsPosition(pos.x, pos.y))
+						continue;
+					rocketName = craft!.Name;
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/// <summary>The saved top-level objects the teardown would take, per save group (the counterpart of the save's own records).</summary>
+		private static Dictionary<string, int> CountOwnedSaveRoots(int worldId, WorldRect rect)
+		{
+			var owned = new HashSet<int>();
+			foreach (var go in CollectLiveWorldEntities(worldId, rect))
+				owned.Add(go.GetInstanceID());
+
+			var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+			var saveLists = SaveLoader.Instance?.saveManager?.GetLists();
+			if (saveLists == null)
+				return counts;
+			foreach (var kv in saveLists)
+			{
+				if (kv.Value == null)
+					continue;
+				int n = 0;
+				for (int i = 0; i < kv.Value.Count; i++)
+				{
+					var root = kv.Value[i];
+					if (root != null && owned.Contains(root.gameObject.GetInstanceID()))
+						n++;
+				}
+				if (n > 0)
+					counts[kv.Key.Name] = n;
+			}
+			return counts;
 		}
 
 		public static void EnqueueClientLiveSwap(LiveWorldSwapPayload payload)
@@ -359,6 +539,7 @@ namespace ONI_Together.SharedUniverse
 			if (payload == null || MultiplayerSession.IsHost || !MultiplayerSession.InActiveSession || !Utils.IsInGame())
 				return;
 
+			CheckReflectionMembers();
 			_pendingClientSwaps.Enqueue(payload);
 			if (!_isSwapRunning)
 			{
@@ -389,8 +570,17 @@ namespace ONI_Together.SharedUniverse
 
 		public static void OnHostReceivedClientAck(ulong peerId, int swapId, int worldId, bool success, string error)
 		{
-			if (_pendingAcksByWorld.TryGetValue(worldId, out var state) && state.SwapId == swapId)
+			WorldRect? ackRect = null;
+			if (!_pendingAcksByWorld.TryGetValue(worldId, out var state))
 			{
+				// Slower than the host waits. Its buildings still have no states: they do not ask for them after a rollback.
+				var world = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
+				if (world != null)
+					ackRect = new WorldRect(worldId, world.WorldOffset.x, world.WorldOffset.y, world.WorldSize.x, world.WorldSize.y);
+			}
+			else if (state.SwapId == swapId)
+			{
+				ackRect = state.Rect;
 				state.PendingClients.Remove(peerId);
 				if (state.PendingClients.Count == 0)
 					_pendingAcksByWorld.Remove(worldId);
@@ -404,6 +594,8 @@ namespace ONI_Together.SharedUniverse
 				{
 					OxySyncManager.SendDirtyCatchUpToPlayer(peerId);
 					Networking.Synchronization.LogicTickBundleSync.OnLiveSwapAck(peerId); // Slice 4: a fresh logic keyframe
+					if (ackRect.HasValue)
+						ONI_Together.Networking.Packets.World.Buildings.RequestOperationalStatePacket.SendWorldToPlayer(peerId, ackRect.Value);
 					ConduitFlowSyncer.ForceRefreshForPlayer(peerId);
 					SolidConduitSyncer.ForceRefreshForPlayer(peerId);
 					CellDeltaSyncer.ForceViewportCatchUpForPlayer(peerId);
@@ -431,6 +623,32 @@ namespace ONI_Together.SharedUniverse
 		private static IEnumerator ExecuteHostSwapCoroutine(
 			LiveWorldSwapPayload payload,
 			Func<string?> buildFallbackSplicedSavePath,
+			string preReloadPath,
+			string overlayLabel)
+		{
+			// While the planet is taken apart and rebuilt (over several frames) no save may start: the game's own ones wait for
+			// this blocker, the mod's ask SavesBlocked. The finally also covers an exception outside the guarded phases.
+			var cluster = ClusterManager.Instance;
+			int saveBlocker = cluster != null ? cluster.AddSaveBlocker("LiveWorldSwap") : 0;
+			try
+			{
+				var steps = RunHostSwap(payload, buildFallbackSplicedSavePath, preReloadPath, overlayLabel);
+				while (steps.MoveNext())
+					yield return steps.Current;
+			}
+			finally
+			{
+				LiveWorldSwapGuard.EndSwap();
+				_isSwapRunning = false;
+				if (saveBlocker != 0 && cluster != null && !_worldBroken)
+					cluster.RemoveSaveBlocker(saveBlocker);
+			}
+		}
+
+		private static IEnumerator RunHostSwap(
+			LiveWorldSwapPayload payload,
+			Func<string?> buildFallbackSplicedSavePath,
+			string preReloadPath,
 			string overlayLabel)
 		{
 			var sw = Stopwatch.StartNew();
@@ -483,21 +701,17 @@ namespace ONI_Together.SharedUniverse
 				}
 			}
 
+			bool worldTouched = LiveWorldSwapGuard.IsSwapping; // Phase 1 has begun
 			LiveWorldSwapGuard.EndSwap();
 			_isSwapRunning = false;
 
 			if (failure != null)
 			{
+				_worldBroken = worldTouched; // keeps every save out until the fallback's reload replaced this world
 				_pendingAcksByWorld.Remove(payload.WorldId);
-				DebugConsole.LogError($"[LiveWorldSwap] Host live swap #{payload.SwapId} on w{payload.WorldId} failed ({failure.GetType().Name}: {failure.Message}); falling back atomically to QuickCheckpointService.ReloadSplicedCheckpoint!\n{failure}");
+				DebugConsole.LogError($"[LiveWorldSwap] Host live swap #{payload.SwapId} on w{payload.WorldId} failed ({failure.GetType().Name}: {failure.Message}); replacing the world by a reload.\n{failure}");
 				JoinReplayManager.InvalidateAll("live-swap-fallback-reload");
-				string? fallbackPath = null;
-				try { fallbackPath = buildFallbackSplicedSavePath != null ? buildFallbackSplicedSavePath() : null; }
-				catch (Exception fbEx) { DebugConsole.LogError($"[LiveWorldSwap] Building fallback spliced save failed: {fbEx}"); }
-				if (!string.IsNullOrEmpty(fallbackPath) && File.Exists(fallbackPath))
-				{
-					QuickCheckpointService.ReloadSplicedCheckpoint(fallbackPath, overlayLabel, out _);
-				}
+				LoadFallback(payload, worldTouched, buildFallbackSplicedSavePath, preReloadPath, overlayLabel);
 				yield break;
 			}
 
@@ -543,6 +757,51 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
+		/// <summary>
+		/// Host: the swap failed. Loads the spliced save, else the save from right before the rollback; when neither can be
+		/// loaded, the world stays paused and unsaved (SavesBlocked, the save blocker) and the players are told what to do.
+		/// When the swap had not begun to change the planet, only the spliced save is of use: the world is as it was.
+		/// </summary>
+		private static void LoadFallback(LiveWorldSwapPayload payload, bool worldTouched, Func<string?> buildSplicedSave, string preReloadPath, string overlayLabel)
+		{
+			string? splicedPath = null;
+			try { splicedPath = buildSplicedSave != null ? buildSplicedSave() : null; }
+			catch (Exception ex) { DebugConsole.LogError($"[LiveWorldSwap] Building the fallback save failed: {ex}"); }
+			bool spliceLeft = !string.IsNullOrEmpty(splicedPath) && File.Exists(splicedPath);
+			bool preReloadLeft = worldTouched && !string.IsNullOrEmpty(preReloadPath) && File.Exists(preReloadPath);
+			bool accepted = false;
+			while (true)
+			{
+				string error;
+				switch (SwapFallbackPlan.Next(spliceLeft, accepted, preReloadLeft))
+				{
+					case SwapFallbackStep.LoadSplice:
+						spliceLeft = false;
+						accepted = QuickCheckpointService.ReloadSplicedCheckpoint(splicedPath!, overlayLabel, out error);
+						if (!accepted)
+							DebugConsole.LogError($"[LiveWorldSwap] Loading the spliced save failed: {error}");
+						break;
+					case SwapFallbackStep.LoadPreReload:
+						preReloadLeft = false;
+						accepted = QuickCheckpointService.ReloadSplicedCheckpoint(preReloadPath, $"「{payload.WorldName}」回档失败，恢复到回档前", out error, keepSource: true);
+						if (!accepted)
+							DebugConsole.LogError($"[LiveWorldSwap] Loading the save from before the rollback failed: {error}");
+						break;
+					case SwapFallbackStep.HoldAndAlert when !worldTouched:
+						DedicatedCommandHandler.BroadcastSystemNotice($"星球「{payload.WorldName}」没有回档成功，也没有任何改动，可以继续玩。请换一个检查点再试。");
+						return;
+					case SwapFallbackStep.HoldAndAlert:
+						_brokenWorldId = payload.WorldId;
+						MultiplayerPauseHold.Acquire(Shared.ServerMode.PauseHoldReason.HardSync, "live rollback failed");
+						DebugConsole.LogError($"[LiveWorldSwap] w{payload.WorldId} is incomplete and no save could be loaded: the game is paused and will not be saved. Load a checkpoint (Ctrl+F9) or restart the server.");
+						DedicatedCommandHandler.BroadcastSystemNotice($"严重：星球「{payload.WorldName}」回档失败，也无法自动读档。该星球现在不完整，已全局暂停并停止存档。请整服读取一个检查点（房主按 Ctrl+F9），或重启服务器（会载入上次的完整存档）。");
+						return;
+					default:
+						return;
+				}
+			}
+		}
+
 		private static List<ulong> CollectReadyRemoteClients()
 		{
 			var targetClients = new List<ulong>();
@@ -567,20 +826,13 @@ namespace ONI_Together.SharedUniverse
 		{
 			const int chunkSize = LiveWorldSwapRules.DefaultChunkBytes;
 			int totalChunks = (compressed.Length + chunkSize - 1) / chunkSize;
-			const int chunksPerFrame = 4; // ~128 KiB/frame on Channel 2 (BulkTransfer)
-
-			int sentThisFrame = 0;
+			var packets = new SingleWorldSwapChunkPacket[totalChunks];
 			for (int idx = 0; idx < totalChunks; idx++)
 			{
-				if (!MultiplayerSession.IsHostInSession)
-					yield break;
-
 				int offset = idx * chunkSize;
-				int len = Math.Min(chunkSize, compressed.Length - offset);
-				byte[] slice = new byte[len];
-				Buffer.BlockCopy(compressed, offset, slice, 0, len);
-
-				var pkt = new SingleWorldSwapChunkPacket
+				byte[] slice = new byte[Math.Min(chunkSize, compressed.Length - offset)];
+				Buffer.BlockCopy(compressed, offset, slice, 0, slice.Length);
+				packets[idx] = new SingleWorldSwapChunkPacket
 				{
 					SwapId = swapId,
 					WorldId = worldId,
@@ -590,29 +842,34 @@ namespace ONI_Together.SharedUniverse
 					Adler32 = adler32,
 					Data = slice,
 				};
-
-				bool anyAlive = false;
-				for (int c = 0; c < clients.Count; c++)
-				{
-					ulong cid = clients[c];
-					if (!MultiplayerSession.ConnectedPlayers.TryGetValue(cid, out var p) || p?.Connection == null)
-						continue;
-					anyAlive = true;
-					PacketSender.SendToPlayer(cid, pkt, PacketSendMode.ReliableImmediateBulkTransfer);
-				}
-
-				if (!anyAlive)
-					yield break;
-
-				sentThisFrame++;
-				if (sentThisFrame >= chunksPerFrame)
-				{
-					sentThisFrame = 0;
-					yield return null;
-				}
 			}
 
-			DebugConsole.Log($"[LiveWorldSwap] Streamed swap #{swapId} w{worldId} ({totalChunks} chunks, {compressed.Length / 1024.0:F1} KiB) to {clients.Count} client(s) on Channel 2.");
+			// Channel 2 (BulkTransfer): up to 128 KiB a frame for a client in this network, a share of the upload for the others.
+			double startedAt = MonotonicClock.Seconds;
+			var paced = clients.ConvertAll(id => !Networking.Transfer.TcpFileTransferServer.IsLanClient(id)).ToArray();
+			var schedule = new SwapUploadSchedule(totalChunks, paced, HighTickSettings.TotalServerUploadCapBytesPerSecond, startedAt);
+			while (true)
+			{
+				if (!MultiplayerSession.IsHostInSession)
+					yield break;
+				double now = MonotonicClock.Seconds;
+				schedule.Frame(now, (client, chunk) =>
+				{
+					ulong cid = clients[client];
+					if (!MultiplayerSession.ConnectedPlayers.TryGetValue(cid, out var p) || p?.Connection == null)
+						return -1;
+					PacketSender.SendToPlayer(cid, packets[chunk], PacketSendMode.ReliableImmediateBulkTransfer);
+					return packets[chunk].Data.Length;
+				});
+				// The wait for the clients' answers begins with the last piece.
+				if (_pendingAcksByWorld.TryGetValue(worldId, out var waiting) && waiting.SwapId == swapId)
+					waiting.StartedAt = now;
+				if (schedule.Done)
+					break;
+				yield return null;
+			}
+
+			DebugConsole.Log($"[LiveWorldSwap] Streamed swap #{swapId} w{worldId} ({totalChunks} chunks, {compressed.Length / 1024.0:F1} KiB) to {clients.Count} client(s) on Channel 2 in {MonotonicClock.Seconds - startedAt:F1}s.");
 		}
 
 		private static IEnumerator DrainClientSwapQueueCoroutine()
@@ -690,8 +947,14 @@ namespace ONI_Together.SharedUniverse
 				onError(new InvalidOperationException($"Invalid target WorldContainer w{worldId}."));
 				yield break;
 			}
+			if (HasRocketOnWorld(rect, out string rocketName))
+			{
+				onError(new InvalidOperationException($"Rocket '{rocketName}' stands on w{worldId}; swapping the planet in place would delete it with its interior."));
+				yield break;
+			}
 
 			// ==================== PHASE 1: CLEAN TEARDOWN OF PLANET W ====================
+			var crossRefs = LiveWorldSwapCrossRefs.Capture(rect);
 			LiveWorldSwapGuard.BeginSwap(worldId, rect);
 			LiveWorldSwapGuard.SetSyncWorkScope(true);
 			try
@@ -748,12 +1011,15 @@ namespace ONI_Together.SharedUniverse
 			// ==================== PHASE 4: DESERIALIZE HISTORICAL W ENTITIES (1 FRAME) ====================
 			LiveWorldSwapGuard.SetSyncWorkScope(true);
 			LiveWorldSwapGuard.SetSpawningPhase(true);
+			CountSpawnErrors(true);
+			var restored = new List<GameObject>();
 			try
 			{
-				Phase4DeserializeHistoricalEntities(payload, isHost);
+				Phase4DeserializeHistoricalEntities(payload, isHost, restored);
 			}
 			catch (Exception ex)
 			{
+				CountSpawnErrors(false);
 				LiveWorldSwapGuard.SetSpawningPhase(false);
 				LiveWorldSwapGuard.SetSyncWorkScope(false);
 				onError(ex);
@@ -767,10 +1033,21 @@ namespace ONI_Together.SharedUniverse
 			// (SimCellOccupier, MinionAssignablesProxy, Geyser, Conduit, SolidConduit, BuildingComplete, NetworkIdentity).
 			yield return null;
 
+			CountSpawnErrors(false);
+			if (_spawnErrors > 0)
+				DebugConsole.LogWarning($"[LiveWorldSwap] The game logged {_spawnErrors} error(s) while {restored.Count} restored objects of w{worldId} spawned (see above).");
+			if (LiveWorldSwapRules.SpawnFailed(restored.Count, _spawnErrors))
+			{
+				onError(new InvalidOperationException($"{_spawnErrors} errors while {restored.Count} objects of w{worldId} spawned; the planet cannot be trusted."));
+				yield break;
+			}
+
 			LiveWorldSwapGuard.SetSyncWorkScope(true);
 			try
 			{
-				Phase5RebuildDerivedSystems(payload, world, isHost);
+				Phase5RebuildDerivedSystems(payload, world, isHost, restored);
+				crossRefs.Restore(worldId);
+				LiveWorldSwapCrossRefs.RepairWarpConduits(rect);
 				FlushSimMessagesZeroDt(rect);
 			}
 			catch (Exception ex)
@@ -813,12 +1090,26 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
-		private static void PumpSimDataToGridZeroDt()
+		private static unsafe void PumpSimDataToGridZeroDt()
 		{
 			try
 			{
-				if (Game.Instance != null && GameStepTheSimMethod != null)
-					GameStepTheSimMethod.Invoke(Game.Instance, new object[] { 0f });
+				var game = Game.Instance;
+				if (game == null)
+					return;
+				Sim.GameDataUpdate* update = game.StepTheSim(0f);
+				if (update == null || update->numFramesProcessed <= 0)
+					return;
+				// As Game.UnsafeSim200ms after its own step: this step's liquid and surface changes of every planet are in this
+				// update only. Unread, a machine elsewhere that was flooded in just this step would never notice.
+				game.gameSolidInfo.AddRange(game.solidInfo);
+				game.world.UpdateCellInfo(game.gameSolidInfo, game.callbackInfo, update->numSolidSubstanceChangeInfo, update->solidSubstanceChangeInfo,
+					update->numLiquidChangeInfo, update->liquidChangeInfo);
+				game.gameSolidInfo.Clear();
+				game.solidInfo.Clear();
+				game.callbackInfo.Clear();
+				game.callbackManagerManuallyReleasedHandles.Clear();
+				Pathfinding.Instance.UpdateNavGrids();
 			}
 			catch (Exception ex)
 			{
@@ -984,8 +1275,8 @@ namespace ONI_Together.SharedUniverse
 				}
 
 				// Purge destroyed/stale Schedulable refs from all schedules immediately so Phase 5 RestoreSchedulesForWorld
-				// never leaves ghost entries pointing at old pre-swap duplicants.
-				ScrubDestroyedScheduleRefs(primaryToDestroy);
+				// never leaves ghost entries pointing at old pre-swap duplicants (a duplicant is a Pickupable: it is not in primaryToDestroy).
+				ScrubDestroyedScheduleRefs(targetObjects);
 			}
 			finally
 			{
@@ -998,6 +1289,18 @@ namespace ONI_Together.SharedUniverse
 			// 8. Clear mod-side syncers/caches for W.
 			EntityReconciler.OnWorldLiveSwapped();
 			StorageReconciler.OnWorldLiveSwapped();
+		}
+
+		/// <summary>
+		/// Who an equippable belongs to. After a load the game sets the assignee again only for worn equipment; for the rest
+		/// (and in the save) it is the stored reference.
+		/// </summary>
+		private static IAssignableIdentity? AssigneeOf(Equippable equippable)
+		{
+			if (equippable.assignee != null)
+				return equippable.assignee;
+			var stored = equippable.assignee_identityRef?.Get();
+			return stored != null ? stored.GetComponent<IAssignableIdentity>() : null;
 		}
 
 		private static List<GameObject> CollectLiveWorldEntities(int worldId, WorldRect rect)
@@ -1120,9 +1423,11 @@ namespace ONI_Together.SharedUniverse
 				{
 					owned = go.TryGetComponent<KPrefabID>(out var sk) && sk != null && targetStoredMinionInstanceIds.Contains(sk.InstanceID);
 				}
-				else if (go.TryGetComponent<Equippable>(out var eq) && eq != null && eq.assignee != null)
+				else if (go.TryGetComponent<Equippable>(out var eq) && eq != null
+					&& AssigneeOf(eq) is IAssignableIdentity assignee && !(assignee is AssignmentGroup))
 				{
-					var ownerGo = eq.assignee.GetSoleOwner()?.gameObject;
+					// A group ("public") is no owner: such equipment belongs to the planet it lies on, as in the save.
+					var ownerGo = assignee.GetSoleOwner()?.gameObject;
 					if (ownerGo != null)
 					{
 						if (ownerGo.TryGetComponent<KPrefabID>(out var ok) && ok != null
@@ -1297,12 +1602,15 @@ namespace ONI_Together.SharedUniverse
 			try
 			{
 				var eim = SaveGame.Instance != null ? SaveGame.Instance.GetComponent<EntombedItemManager>() : null;
+				var glints = Game.Instance != null ? Game.Instance.GetComponent<EntombedItemVisualizer>() : null;
 				if (eim != null && eim.cells != null)
 				{
 					for (int i = eim.cells.Count - 1; i >= 0; i--)
 					{
 						if (rect.ContainsCell(eim.cells[i], gridWidth))
 						{
+							if (glints != null)
+								glints.RemoveItem(eim.cells[i]); // the manager does not tell it
 							if (EntombedRemoveItemMethod != null)
 								EntombedRemoveItemMethod.Invoke(eim, new object[] { i });
 							else
@@ -1380,7 +1688,7 @@ namespace ONI_Together.SharedUniverse
 			// 5. UnstableGroundManager
 			try
 			{
-				var ugm = Game.Instance != null ? Game.Instance.GetComponent<UnstableGroundManager>() : null;
+				var ugm = GetUnstableGroundManager();
 				if (ugm != null)
 				{
 					if (ugm.fallingObjects != null)
@@ -1414,10 +1722,18 @@ namespace ONI_Together.SharedUniverse
 
 		private static void Phase2ScrubGridAfterDrain(WorldRect rect)
 		{
+			// The name displays of the destroyed duplicants and critters hold their navigators with their path grids; the game
+			// drops them in NameDisplayScreen.LateUpdate, which a dedicated server skips.
+			if (NameDisplayScreen.Instance != null)
+				NameDisplayScreen.Instance.RemoveDestroyedEntries();
+
 			NetworkIdentityRegistry.PurgeDestroyedEntries();
 			int purgedKpids = LiveWorldSwapGuard.PurgeDestroyedKPrefabIdEntries();
 			if (purgedKpids > 0)
 				DebugConsole.Log($"[LiveWorldSwap] Phase 2 purged {purgedKpids} destroyed KPrefabIDTracker entry(s).");
+			int purgedDayHandlers = PurgeDestroyedNewDayHandlers();
+			if (purgedDayHandlers > 0)
+				DebugConsole.Log($"[LiveWorldSwap] Phase 2 purged {purgedDayHandlers} new-day handler(s) of destroyed objects.");
 
 			int width = Grid.WidthInCells;
 			int minX = Math.Max(0, rect.OffsetX);
@@ -1448,6 +1764,10 @@ namespace ONI_Together.SharedUniverse
 					Grid.DupeImpassable[cell] = false;
 					Grid.CritterImpassable[cell] = false;
 					Grid.IsTileUnderConstruction[cell] = false;
+					// Normally cleared by the cancelled errands and the doors themselves; an exception on the way would leave them.
+					Grid.Reserved[cell] = false;
+					if (Grid.HasAccessDoor[cell])
+						Grid.UnregisterRestriction(cell);
 					Grid.SetSolid(cell, false, solidDestroyEvent);
 
 					for (int layer = 0; layer < numLayers; layer++)
@@ -1701,63 +2021,51 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
-		private static void Phase4DeserializeHistoricalEntities(LiveWorldSwapPayload payload, bool isHost)
+		private const int NewDayEvent = 631075836; // GameHashes.NewDay
+
+		/// <summary>
+		/// Operational subscribes to the clock's new-day event and never unsubscribes: every machine that was ever destroyed
+		/// stays on that list. A rollback destroys thousands at once, so they are taken off here.
+		/// </summary>
+		private static int PurgeDestroyedNewDayHandlers()
+		{
+			try
+			{
+				var clock = GameClock.Instance;
+				if (clock == null || clock.KObj == null || !clock.KObj.GetEventSystem(out var events) || !events.entryMap.TryGetValue(NewDayEvent, out var handlers))
+					return 0;
+				var dead = new List<int>();
+				for (int i = 0; i < handlers.Count; i++)
+				{
+					var entry = handlers[i];
+					if (entry.handler != null && entry.handler.Target is UnityEngine.Object target && target == null)
+						dead.Add(entry.id);
+				}
+				for (int i = 0; i < dead.Count; i++)
+					events.Unsubscribe(dead[i]);
+				return dead.Count;
+			}
+			catch (Exception ex)
+			{
+				DebugConsole.LogWarning($"[LiveWorldSwap] Purging new-day handlers failed: {ex.Message}");
+				return 0;
+			}
+		}
+
+		/// <summary>Adds the top-level objects it creates to <paramref name="restored"/>.</summary>
+		private static void Phase4DeserializeHistoricalEntities(LiveWorldSwapPayload payload, bool isHost, List<GameObject> restored)
 		{
 			// 1. Load merged KSerialization directory (strict superset of live templates!).
 			if (payload.MergedKSerializationDirectory != null && payload.MergedKSerializationDirectory.Length > 0)
 				KSerialization.Manager.DeserializeDirectory(new FastReader(payload.MergedKSerializationDirectory));
 
-			// 1b. Client-side live KPrefabID collision avoidance: long-running clients allocate local KPrefabIDs
-			//     (TargetLocator, EntityReconciler, StorageReconciler, etc.) independently of the host. Instead of mutating
-			//     the serialized payload (which would break opaque internal Ref<T> fields inside Geyser/StateMachine/etc.),
-			//     relocate any colliding already-live client KPrefabID to a fresh ID above both spaces — live Ref<T>s on
-			//     W_other already hold direct C# object references and read InstanceID dynamically via UpdateID().
-			int effectiveMaxInstanceId = payload.OutputMaxInstanceId;
-			if (!isHost)
-			{
-				var incomingIds = SingleWorldSaveSplicer.CollectPayloadInstanceIds(payload, out int payloadMaxId);
-				if (payloadMaxId > effectiveMaxInstanceId)
-					effectiveMaxInstanceId = payloadMaxId;
-				var liveClientIds = LiveWorldSwapGuard.SnapshotLiveKPrefabIds();
-				var kpidMap = LiveWorldSwapGuard.TryGetKPrefabIdMap(KPrefabIDTracker.Get());
-				if (liveClientIds.Count > 0 && kpidMap != null)
-				{
-					int nextId = Math.Max(KPrefabID.NextUniqueID, effectiveMaxInstanceId + 1);
-					var plan = LiveWorldSwapRules.PlanClientKPrefabIdRelocations(incomingIds, liveClientIds, ref nextId);
-					if (plan.Count > 0)
-					{
-						int moved = 0;
-						foreach (var kv in plan)
-						{
-							int oldId = kv.Key;
-							int freshId = kv.Value;
-							if (!kpidMap.TryGetValue(oldId, out var existing))
-								continue;
-							kpidMap.Remove(oldId);
-							if (existing != null && !existing.IsNullOrDestroyed())
-							{
-								existing.InstanceID = freshId;
-								kpidMap[freshId] = existing;
-								moved++;
-							}
-						}
-						var proxies = global::Components.MinionAssignablesProxy?.Items;
-						if (proxies != null)
-						{
-							for (int p = 0; p < proxies.Count; p++)
-							{
-								var proxy = proxies[p];
-								if (proxy != null && plan.TryGetValue(proxy.target_instance_id, out int newTid))
-									proxy.target_instance_id = newTid;
-							}
-						}
-						if (nextId > effectiveMaxInstanceId)
-							effectiveMaxInstanceId = nextId;
-						if (moved > 0)
-							DebugConsole.Log($"[LiveWorldSwap] Client relocated {moved} colliding live KPrefabID(s) before w{payload.WorldId} swap (nextId={nextId}).");
-					}
-				}
-			}
+			// 1b. Live KPrefabID collision avoidance. A long-running client allocates local KPrefabIDs (TargetLocator,
+			//     EntityReconciler, StorageReconciler, etc.) independently of the host; on the host a checkpoint of another timeline
+			//     (from before a full rollback) can hold ids given out again since. Instead of mutating the serialized payload
+			//     (which would break opaque internal Ref<T> fields inside Geyser/StateMachine/planters/etc.), relocate any
+			//     colliding already-live KPrefabID to a fresh ID above both spaces — live Ref<T>s on W_other already hold
+			//     direct C# object references and read InstanceID dynamically via UpdateID().
+			int effectiveMaxInstanceId = RelocateCollidingLiveIds(payload, isHost);
 
 			// 2. Bump KPrefabID.NextUniqueID strictly above all deduplicated/relocated IDs so future runtime spawns never collide.
 			int minNext = effectiveMaxInstanceId + 256;
@@ -1765,7 +2073,7 @@ namespace ONI_Together.SharedUniverse
 				KPrefabID.NextUniqueID = minNext;
 
 			// 3. Stage WorldTimelineState entry + PendingTimeShiftSeconds BEFORE spawning so Geyser.OnSpawn() and
-			//    RecreationTimeMonitor.StartSM() pre-shift automatically on Frame 5 BEFORE StartSM() runs!
+			//    RecreationTimeMonitor.RefreshTimes() pre-shift automatically on Frame 5, before old stamps are dropped!
 			var timeline = WorldTimelineState.Instance;
 			if (timeline != null)
 			{
@@ -1785,7 +2093,6 @@ namespace ONI_Together.SharedUniverse
 			using var recMs = new MemoryStream(4096);
 			using var recW = new BinaryWriter(recMs, Encoding.UTF8, leaveOpen: true);
 
-			int spawnedCount = 0;
 			int skippedMissingPrefab = 0;
 			for (int g = 0; g < payload.EntityGroups.Count; g++)
 			{
@@ -1814,21 +2121,151 @@ namespace ONI_Together.SharedUniverse
 					var root = SaveLoadRoot.Load(prefab, reader);
 					if (root != null && root.gameObject != null)
 					{
-						LiveWorldSwapGuard.TrackSpawning(root.gameObject);
-						spawnedCount++;
+						TrackSpawningWithContents(root.gameObject);
+						restored.Add(root.gameObject);
 					}
 				}
 			}
 
-			int totalExpected = spawnedCount + skippedMissingPrefab;
-			DebugConsole.Log($"[LiveWorldSwap] Phase 4 deserialized {spawnedCount} entities on w{payload.WorldId} (missingPrefabs={skippedMissingPrefab}).");
-			if (totalExpected > 0 && (spawnedCount == 0 || skippedMissingPrefab * 4 >= totalExpected))
+			int totalExpected = restored.Count + skippedMissingPrefab;
+			DebugConsole.Log($"[LiveWorldSwap] Phase 4 deserialized {restored.Count} entities on w{payload.WorldId} (missingPrefabs={skippedMissingPrefab}).");
+			if (totalExpected > 0 && (restored.Count == 0 || skippedMissingPrefab * 4 >= totalExpected))
 			{
 				throw new InvalidOperationException($"Phase 4 aborted: too many missing prefabs ({skippedMissingPrefab}/{totalExpected}) on w{payload.WorldId}.");
 			}
 		}
 
-		private static void Phase5RebuildDerivedSystems(LiveWorldSwapPayload payload, WorldContainer world, bool isHost)
+		/// <summary>
+		/// A restored object and everything stored in it. The stored items spawn a frame later as well, when the spawning phase is
+		/// over; without their entry they would count as unknown to the clients, and taking one out would not be announced.
+		/// </summary>
+		private static void TrackSpawningWithContents(GameObject go)
+		{
+			LiveWorldSwapGuard.TrackSpawning(go);
+			var storages = go.GetComponents<Storage>();
+			for (int s = 0; s < storages.Length; s++)
+			{
+				var items = storages[s].items;
+				for (int i = 0; items != null && i < items.Count; i++)
+				{
+					if (items[i] != null)
+						TrackSpawningWithContents(items[i]);
+				}
+			}
+		}
+
+		/// <summary>
+		/// Gives every live object whose id the payload also uses a fresh one, with the places that store the bare number.
+		/// Returns the highest id taken by the payload or handed out here.
+		/// </summary>
+		private static int RelocateCollidingLiveIds(LiveWorldSwapPayload payload, bool isHost)
+		{
+			int maxId = payload.OutputMaxInstanceId;
+			var incomingIds = SingleWorldSaveSplicer.CollectPayloadInstanceIds(payload, out int payloadMaxId);
+			if (payloadMaxId > maxId)
+				maxId = payloadMaxId;
+			var liveIds = LiveWorldSwapGuard.SnapshotLiveKPrefabIds();
+			var kpidMap = LiveWorldSwapGuard.TryGetKPrefabIdMap(KPrefabIDTracker.Get());
+			if (liveIds.Count == 0 || kpidMap == null)
+				return maxId;
+
+			int nextId = Math.Max(KPrefabID.NextUniqueID, maxId + 1);
+			var plan = LiveWorldSwapRules.PlanClientKPrefabIdRelocations(incomingIds, liveIds, ref nextId);
+			if (plan.Count == 0)
+				return maxId;
+
+			int moved = 0;
+			foreach (var kv in plan)
+			{
+				int oldId = kv.Key;
+				int freshId = kv.Value;
+				if (!kpidMap.TryGetValue(oldId, out var existing))
+					continue;
+				kpidMap.Remove(oldId);
+				if (existing != null && !existing.IsNullOrDestroyed())
+				{
+					ChangeInstanceId(existing, freshId);
+					kpidMap[freshId] = existing;
+					moved++;
+				}
+			}
+			var proxies = global::Components.MinionAssignablesProxy?.Items;
+			if (proxies != null)
+			{
+				for (int p = 0; p < proxies.Count; p++)
+				{
+					var proxy = proxies[p];
+					if (proxy != null && plan.TryGetValue(proxy.target_instance_id, out int newTid))
+						proxy.target_instance_id = newTid;
+				}
+			}
+			int doors = RemapDoorPermissions(plan);
+			if (isHost)
+				PodMailState.Instance?.Model.RemapItems(plan);
+			if (moved > 0)
+				DebugConsole.Log($"[LiveWorldSwap] {(isHost ? "Host" : "Client")} relocated {moved} colliding live KPrefabID(s) before w{payload.WorldId} swap (nextId={nextId}, door permissions={doors}).");
+			return Math.Max(maxId, nextId);
+		}
+
+		/// <summary>
+		/// The once-a-second updaters of plants and critters keep an object in one of their lists, chosen by its id, and look in
+		/// that list again when it goes. With a new id it would stay in the old one for good, and every later update of the
+		/// destroyed object would fail and stop the simulation of everything behind it. So it leaves before and joins after.
+		/// </summary>
+		private static void ChangeInstanceId(KPrefabID prefabId, int freshId)
+		{
+			var temperature = LeaveSlicedUpdates<TemperatureVulnerable>(prefabId);
+			var pressure = LeaveSlicedUpdates<PressureVulnerable>(prefabId);
+			var drowning = LeaveSlicedUpdates<DrowningMonitor>(prefabId);
+			prefabId.InstanceID = freshId;
+			JoinSlicedUpdates(temperature);
+			JoinSlicedUpdates(pressure);
+			JoinSlicedUpdates(drowning);
+		}
+
+		private static T? LeaveSlicedUpdates<T>(KPrefabID prefabId) where T : KMonoBehaviour, ISlicedSim1000ms
+		{
+			var updater = SlicedUpdaterSim1000ms<T>.instance;
+			if (updater == null || !prefabId.TryGetComponent<T>(out var member) || !member.isSpawned)
+				return null;
+			updater.UnregisterUpdate1000ms(member);
+			return member;
+		}
+
+		private static void JoinSlicedUpdates<T>(T? member) where T : KMonoBehaviour, ISlicedSim1000ms
+		{
+			if (member != null)
+				SlicedUpdaterSim1000ms<T>.instance.RegisterUpdate1000ms(member);
+		}
+
+		/// <summary>Doors keep the permission of a single duplicant under its proxy's bare id, in their list and in the grid.</summary>
+		private static int RemapDoorPermissions(Dictionary<int, int> plan)
+		{
+			int doors = 0;
+			var buildings = global::Components.BuildingCompletes.Items;
+			for (int i = 0; i < buildings.Count; i++)
+			{
+				var building = buildings[i];
+				if (building == null || !building.TryGetComponent<AccessControl>(out var access))
+					continue;
+				var remapped = LiveWorldSwapRules.RemapKeys(access.savedPermissionsById, plan);
+				if (remapped.Count == 0)
+					continue;
+				doors++;
+				var cells = access.registeredBuildingCells;
+				for (int c = 0; cells != null && c < cells.Length; c++)
+				{
+					if (!Grid.HasAccessDoor[cells[c]])
+						continue;
+					for (int r = 0; r < remapped.Count; r++)
+						Grid.ClearRestriction(cells[c], remapped[r]);
+				}
+				access.RestorePermissions();
+			}
+			return doors;
+		}
+
+		private static void Phase5RebuildDerivedSystems(LiveWorldSwapPayload payload, WorldContainer world, bool isHost, List<GameObject> restored)
 		{
 			int worldId = payload.WorldId;
 			WorldRect rect = payload.Rect;
@@ -1868,7 +2305,7 @@ namespace ONI_Together.SharedUniverse
 
 				// Refresh conduit & world sensors against the newly restored SIMSAVE + ConduitFlow values BEFORE
 				// rebuilding & propagating the logic circuit network.
-				RefreshRestoredSensorsAndLogic(game, rect, worldId, isHost);
+				RefreshRestoredSensorsAndLogic(game, restored, worldId, isHost);
 			}
 
 			// Ensure any GeoTuner with a saved FutureGeyser != AssignedGeyser keeps a live switch chore after swap.
@@ -1881,29 +2318,12 @@ namespace ONI_Together.SharedUniverse
 			// 2. Restore EntombedItemManager, WorldGenSpawner, FallingWater, BubbleManager, UnstableGroundManager, SpaceScannerNetworkManager.
 			RestoreGlobalManagersForWorld(payload);
 
-			// 3. Restore WorldImmigrationState for W.
+			// 3. Restore W's printing pod timer.
 			if (payload.HasImmigrationData && WorldImmigrationState.Instance != null)
-			{
-				var imm = WorldImmigrationState.Instance;
-				int idx = imm.worldIds != null ? imm.worldIds.IndexOf(worldId) : -1;
-				if (idx >= 0 && imm.timeRemaining != null && idx < imm.timeRemaining.Count)
-				{
-					imm.timeRemaining[idx] = payload.ImmigrationTimeRemaining;
-					if (imm.spawnIdx != null && idx < imm.spawnIdx.Count)
-						imm.spawnIdx[idx] = payload.ImmigrationSpawnIdx;
-				}
-				if (imm.availableWorldIds != null)
-				{
-					bool has = imm.availableWorldIds.Contains(worldId);
-					if (payload.ImmigrationAvailable && !has)
-						imm.availableWorldIds.Add(worldId);
-					else if (!payload.ImmigrationAvailable && has)
-						imm.availableWorldIds.Remove(worldId);
-				}
-			}
+				WorldImmigrationState.Instance.RestoreRolledBackWorld(worldId, payload.ImmigrationTimeRemaining, payload.ImmigrationAvailable, payload.ImmigrationSpawnIdx);
 
 			// 4. Rebind restored W duplicants to their historical schedules without touching W_other schedules!
-			RestoreSchedulesForWorld(payload.ScheduleBindingsForW);
+			RestoreSchedulesForWorld(worldId, payload.ScheduleBindingsForW);
 
 			// 4b. Re-register respawned W duplicants' Equipment with NameDisplayScreen now that MinionAssignablesProxy.OnSpawn()
 			//     has resolved RestoreTargetFromInstanceID() (skipped in Phase 4 before deserialization).
@@ -1967,121 +2387,120 @@ namespace ONI_Together.SharedUniverse
 			StorageReconciler.OnWorldLiveSwapped();
 		}
 
-		private static void RefreshRestoredSensorsAndLogic(Game game, WorldRect rect, int worldId, bool isHost)
+		/// <summary>True when the object is a sensor of pipes or of its cell; it then shows what the restored cell or pipe holds.</summary>
+		private static bool RefreshSensor(GameObject go)
+		{
+			int cell = Grid.PosToCell(go);
+			if (go.TryGetComponent<ConduitThresholdSensor>(out var threshold)) // temperature, germs
+			{
+				if (ConduitThresholdUpdateMethod == null)
+					return false;
+				ConduitThresholdUpdateMethod.Invoke(threshold, new object[] { 0f });
+				return true;
+			}
+			if (go.TryGetComponent<ConduitElementSensor>(out var pipeElement))
+			{
+				if (ConduitElementUpdateMethod == null)
+					return false;
+				ConduitElementUpdateMethod.Invoke(pipeElement, new object[] { 0f });
+				return true;
+			}
+			if (go.TryGetComponent<LogicTemperatureSensor>(out var temperature))
+			{
+				if (Grid.Mass[cell] <= 0f)
+					return false;
+				if (LogicTempSamplesField?.GetValue(temperature) is float[] samples)
+				{
+					float temp = Grid.Temperature[cell];
+					for (int k = 0; k < samples.Length; k++) samples[k] = temp;
+				}
+				LogicTempCounterField?.SetValue(temperature, 8);
+				LogicTempDirtyField?.SetValue(temperature, false);
+				temperature.Sim200ms(0f);
+				return true;
+			}
+			if (go.TryGetComponent<LogicElementSensor>(out var element))
+			{
+				ushort desired = LogicElemDesiredField != null ? (ushort)LogicElemDesiredField.GetValue(element) : ushort.MaxValue;
+				bool match = Grid.ElementIdx[cell] == desired;
+				if (LogicElemSamplesField?.GetValue(element) is bool[] samples)
+				{
+					for (int k = 0; k < samples.Length; k++) samples[k] = match;
+				}
+				LogicElemIdxField?.SetValue(element, 8);
+				element.Sim200ms(0f);
+				return true;
+			}
+			if (go.TryGetComponent<LogicPressureSensor>(out var pressure))
+			{
+				float mass = Grid.Element[cell].IsState(pressure.desiredState) ? Grid.Mass[cell] : 0f;
+				if (LogicPressSamplesField?.GetValue(pressure) is float[] samples)
+				{
+					for (int k = 0; k < samples.Length; k++) samples[k] = mass;
+				}
+				LogicPressIdxField?.SetValue(pressure, 8);
+				pressure.Sim200ms(0f);
+				return true;
+			}
+			return false;
+		}
+
+		/// <param name="restored">The planet's new objects: looking for its sensors in the whole scene took a search per kind.</param>
+		private static void RefreshRestoredSensorsAndLogic(Game game, List<GameObject> restored, int worldId, bool isHost)
 		{
 			if (isHost)
 			{
-				int width = Grid.WidthInCells;
 				int sensorCount = 0;
-
-				void EvalConduitThreshold<T>() where T : ConduitThresholdSensor
+				for (int i = 0; i < restored.Count; i++)
 				{
-					if (ConduitThresholdUpdateMethod == null) return;
-					var all = UnityEngine.Object.FindObjectsByType<T>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-					for (int i = 0; i < all.Length; i++)
-					{
-						var s = all[i];
-						if (s == null || s.IsNullOrDestroyed()) continue;
-						int cell = Grid.PosToCell(s.gameObject);
-						if (!rect.ContainsCell(cell, width)) continue;
-						try { ConduitThresholdUpdateMethod.Invoke(s, new object[] { 0f }); sensorCount++; }
-						catch { }
-					}
-				}
-
-				EvalConduitThreshold<ConduitTemperatureSensor>();
-				EvalConduitThreshold<ConduitDiseaseSensor>();
-
-				if (ConduitElementUpdateMethod != null)
-				{
-					var all = UnityEngine.Object.FindObjectsByType<ConduitElementSensor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-					for (int i = 0; i < all.Length; i++)
-					{
-						var s = all[i];
-						if (s == null || s.IsNullOrDestroyed()) continue;
-						int cell = Grid.PosToCell(s.gameObject);
-						if (!rect.ContainsCell(cell, width)) continue;
-						try { ConduitElementUpdateMethod.Invoke(s, new object[] { 0f }); sensorCount++; }
-						catch { }
-					}
-				}
-
-				var tempSensors = UnityEngine.Object.FindObjectsByType<LogicTemperatureSensor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-				for (int i = 0; i < tempSensors.Length; i++)
-				{
-					var s = tempSensors[i];
-					if (s == null || s.IsNullOrDestroyed()) continue;
-					int cell = Grid.PosToCell(s.gameObject);
-					if (!rect.ContainsCell(cell, width) || Grid.Mass[cell] <= 0f) continue;
+					var go = restored[i];
+					if (go == null || !Grid.IsValidCell(Grid.PosToCell(go))) continue;
 					try
 					{
-						if (LogicTempSamplesField?.GetValue(s) is float[] arr)
-						{
-							float temp = Grid.Temperature[cell];
-							for (int k = 0; k < arr.Length; k++) arr[k] = temp;
-						}
-						LogicTempCounterField?.SetValue(s, 8);
-						LogicTempDirtyField?.SetValue(s, false);
-						s.Sim200ms(0f);
-						sensorCount++;
+						if (RefreshSensor(go)) sensorCount++;
 					}
 					catch { }
 				}
-
-				var elemSensors = UnityEngine.Object.FindObjectsByType<LogicElementSensor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-				for (int i = 0; i < elemSensors.Length; i++)
-				{
-					var s = elemSensors[i];
-					if (s == null || s.IsNullOrDestroyed()) continue;
-					int cell = Grid.PosToCell(s.gameObject);
-					if (!rect.ContainsCell(cell, width)) continue;
-					try
-					{
-						ushort desired = LogicElemDesiredField != null ? (ushort)LogicElemDesiredField.GetValue(s) : ushort.MaxValue;
-						bool match = Grid.ElementIdx[cell] == desired;
-						if (LogicElemSamplesField?.GetValue(s) is bool[] arr)
-						{
-							for (int k = 0; k < arr.Length; k++) arr[k] = match;
-						}
-						LogicElemIdxField?.SetValue(s, 8);
-						s.Sim200ms(0f);
-						sensorCount++;
-					}
-					catch { }
-				}
-
-				var pressSensors = UnityEngine.Object.FindObjectsByType<LogicPressureSensor>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-				for (int i = 0; i < pressSensors.Length; i++)
-				{
-					var s = pressSensors[i];
-					if (s == null || s.IsNullOrDestroyed()) continue;
-					int cell = Grid.PosToCell(s.gameObject);
-					if (!rect.ContainsCell(cell, width)) continue;
-					try
-					{
-						float mass = Grid.Element[cell].IsState(s.desiredState) ? Grid.Mass[cell] : 0f;
-						if (LogicPressSamplesField?.GetValue(s) is float[] arr)
-						{
-							for (int k = 0; k < arr.Length; k++) arr[k] = mass;
-						}
-						LogicPressIdxField?.SetValue(s, 8);
-						s.Sim200ms(0f);
-						sensorCount++;
-					}
-					catch { }
-				}
-
 				if (sensorCount > 0)
 					DebugConsole.Log($"[LiveWorldSwap] Refreshed {sensorCount} restored conduit/world logic sensor(s) on w{worldId}.");
 			}
 
 			// Rebuild & propagate logic networks strictly AFTER conduit contents & sensors match the restored save.
+			// Bypass per-world pause ONLY for worldId (never unpausing or propagating other paused worlds), run 2 passes
+			// so sensor -> gate (e.g. NOT) -> receiver (e.g. LiquidVent) settles before resume, then refresh every
+			// LogicOperationalController in rect so none stays stuck on unNetworkedValue = 1 (Open).
 			try
 			{
 				game.logicCircuitSystem?.ForceRebuildNetworks();
-				game.logicCircuitSystem?.Update();
-				if (game.logicCircuitManager != null && LogicPropagateSignalsMethod != null)
-					LogicPropagateSignalsMethod.Invoke(game.logicCircuitManager, new object[] { true });
+				using (WorldTimelineSimPatches.LogicCircuitManager_PropagateSignals_Patch.ScopeWorldBypass(worldId))
+				{
+					game.logicCircuitSystem?.Update();
+					if (game.logicCircuitManager != null && LogicPropagateSignalsMethod != null)
+					{
+						LogicPropagateSignalsMethod.Invoke(game.logicCircuitManager, new object[] { true });
+						LogicPropagateSignalsMethod.Invoke(game.logicCircuitManager, new object[] { true });
+					}
+				}
+
+				if (isHost)
+				{
+					int locRefreshed = 0;
+					var infoItem = LogicOpInfoStatusItemField?.GetValue(null) as StatusItem;
+					for (int i = 0; i < restored.Count; i++)
+					{
+						if (restored[i] == null || !restored[i].TryGetComponent<LogicOperationalController>(out var c)) continue;
+						try
+						{
+							var net = c.CheckWireState();
+							if (infoItem != null && c.TryGetComponent<KSelectable>(out var sel) && sel != null)
+								sel.ToggleStatusItem(infoItem, net != null, c);
+							locRefreshed++;
+						}
+						catch { }
+					}
+					if (locRefreshed > 0)
+						DebugConsole.Log($"[LiveWorldSwap] Refreshed {locRefreshed} LogicOperationalController(s) on w{worldId}.");
+				}
 			}
 			catch (Exception ex)
 			{
@@ -2089,7 +2508,27 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
-		private static void RefreshGeoTunerSwitchChores(int worldId)
+		internal static void RefreshGeoTunerSwitchChoresAllWorlds()
+		{
+			try
+			{
+				var worlds = ClusterManager.Instance?.WorldContainers;
+				if (worlds == null)
+					return;
+				for (int i = 0; i < worlds.Count; i++)
+				{
+					var w = worlds[i];
+					if (w != null && !w.IsModuleInterior && w.IsDiscovered)
+						RefreshGeoTunerSwitchChores(w.id);
+				}
+			}
+			catch (Exception ex)
+			{
+				DebugConsole.LogWarning($"[LiveWorldSwap] RefreshGeoTunerSwitchChoresAllWorlds warning: {ex.Message}");
+			}
+		}
+
+		internal static void RefreshGeoTunerSwitchChores(int worldId)
 		{
 			try
 			{
@@ -2178,6 +2617,7 @@ namespace ONI_Together.SharedUniverse
 			try
 			{
 				var eim = SaveGame.Instance != null ? SaveGame.Instance.GetComponent<EntombedItemManager>() : null;
+				var glints = Game.Instance != null ? Game.Instance.GetComponent<EntombedItemVisualizer>() : null;
 				if (eim != null && payload.EntombedItemsForW != null && payload.EntombedItemsForW.Count > 0)
 				{
 					for (int i = 0; i < payload.EntombedItemsForW.Count; i++)
@@ -2192,8 +2632,10 @@ namespace ONI_Together.SharedUniverse
 						eim.temperatures.Add(e.Temperature);
 						eim.diseaseIndices.Add(disIdx);
 						eim.diseaseCounts.Add(disIdx == byte.MaxValue ? 0 : e.DiseaseCount);
+						// Only this planet's glints: the manager's own refresh would count every other planet's items once more.
+						if (glints != null)
+							glints.AddItem(e.Cell);
 					}
-					EntombedPopulateVisualizersMethod?.Invoke(eim, null);
 				}
 			}
 			catch (Exception ex) { DebugConsole.LogWarning($"[LiveWorldSwap] Restore EntombedItemManager warning: {ex.Message}"); }
@@ -2295,7 +2737,7 @@ namespace ONI_Together.SharedUniverse
 			// 5. UnstableGroundManager
 			try
 			{
-				var ugm = Game.Instance != null ? Game.Instance.GetComponent<UnstableGroundManager>() : null;
+				var ugm = GetUnstableGroundManager();
 				if (ugm != null && payload.UnstableGroundForW != null && payload.UnstableGroundForW.Count > 0 && UnstableGroundSpawnOldMethod != null)
 				{
 					for (int i = 0; i < payload.UnstableGroundForW.Count; i++)
@@ -2383,7 +2825,7 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
-		private static void RestoreSchedulesForWorld(List<SwappedScheduleBinding> bindings)
+		private static void RestoreSchedulesForWorld(int worldId, List<SwappedScheduleBinding> bindings)
 		{
 			if (bindings == null || bindings.Count == 0 || ScheduleManager.Instance == null)
 				return;
@@ -2396,6 +2838,12 @@ namespace ONI_Together.SharedUniverse
 			if (tracker == null)
 				return;
 
+			var names = new List<string?>(schedules.Count);
+			for (int s = 0; s < schedules.Count; s++)
+				names.Add(schedules[s].name);
+			var owners = PlayerScheduleState.Instance != null ? PlayerScheduleState.Instance.OwnersByIndex() : null;
+			string? homeOwner = PerPlayerOwnership.OwnerOfWorld(worldId);
+
 			for (int i = 0; i < bindings.Count; i++)
 			{
 				var b = bindings[i];
@@ -2403,29 +2851,9 @@ namespace ONI_Together.SharedUniverse
 				if (kpid == null || !kpid.TryGetComponent<Schedulable>(out var schedulable) || schedulable == null)
 					continue;
 
-				Schedule? target = null;
-				// Prefer exact index match when the name agrees (multiple schedules often share the default name "新日程表").
-				if (b.ScheduleIndex >= 0 && b.ScheduleIndex < schedules.Count
-					&& (string.IsNullOrEmpty(b.ScheduleName) || string.Equals(schedules[b.ScheduleIndex].name, b.ScheduleName, StringComparison.Ordinal)))
-				{
-					target = schedules[b.ScheduleIndex];
-				}
-				if (target == null && !string.IsNullOrEmpty(b.ScheduleName))
-				{
-					for (int s = 0; s < schedules.Count; s++)
-					{
-						if (string.Equals(schedules[s].name, b.ScheduleName, StringComparison.Ordinal))
-						{
-							target = schedules[s];
-							break;
-						}
-					}
-				}
-				if (target == null && b.ScheduleIndex >= 0 && b.ScheduleIndex < schedules.Count)
-					target = schedules[b.ScheduleIndex];
-
-				if (target != null)
-					PlayerScheduleState.AssignExclusive(schedulable, target, broadcast: false);
+				int pick = LiveWorldSwapRules.PickSchedule(b.ScheduleIndex, b.ScheduleName, homeOwner, names, owners);
+				if (pick >= 0)
+					PlayerScheduleState.AssignExclusive(schedulable, schedules[pick], broadcast: false);
 			}
 		}
 
@@ -2466,6 +2894,16 @@ namespace ONI_Together.SharedUniverse
 					world.worldInventory.StartCoroutine("InitialRefresh");
 			}
 			catch { }
+		}
+
+		/// <summary>The falling sand and dirt of all planets: a component of the World object, not of Game.</summary>
+		private static UnstableGroundManager? GetUnstableGroundManager()
+		{
+			var world = global::World.Instance;
+			var manager = world != null ? world.GetComponent<UnstableGroundManager>() : null;
+			if (manager == null)
+				DebugConsole.LogWarning("[LiveWorldSwap] UnstableGroundManager not found: falling sand is neither removed nor restored.");
+			return manager;
 		}
 
 		private static FallingWater? GetFallingWaterInstance()

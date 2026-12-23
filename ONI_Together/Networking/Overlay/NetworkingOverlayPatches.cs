@@ -34,7 +34,7 @@ namespace ONI_Together.Networking.Overlay
 				var info = CreateOverlayToggleInfo(
 					"Network",
 					NetworkingOverlayMode.ID,
-					Action.NumActions,
+					ONI_Together.Misc.GameBuild.NumActions,
 					"Display Network Activity"
 				);
 				if (info != null)

@@ -43,7 +43,9 @@ namespace ONI_Together.ServerMode
                 return;
             if (SaveLoader.Instance == null || GameClock.Instance == null)
                 return;
-            if (QuickCheckpointService.IsReloading || GameServerHardSync.IsHardSyncInProgress || SaveFileRequestPacket.IsSnapshotInProgress)
+            // The timers stay due and run on the first frame a whole colony can be saved again.
+            if (!Shared.Perf.HostSavePolicy.MaySaveNow(QuickCheckpointService.IsReloading, GameServerHardSync.IsHardSyncInProgress,
+                SaveFileRequestPacket.IsSnapshotInProgress, ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked))
                 return;
 
             if (!_initialized)
@@ -102,16 +104,35 @@ namespace ONI_Together.ServerMode
                 return false;
             }
 
+            // A planet being rolled back in place is empty for a few frames; a reload has already put its target into the active save.
+            if (ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked)
+            {
+                message = ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlockedText;
+                return false;
+            }
+            if (QuickCheckpointService.IsReloading)
+            {
+                message = "正在读档，请等读档完成后再保存。";
+                return false;
+            }
+
             try
             {
                 double t0 = MonotonicClock.Seconds;
-                SaveLoader.Instance.Save(activePath, isAutoSave: false, updateSavePointer: true);
-                MoonoDedicatedBridge.WaitAllBackgroundSaves();
+                if (!VerifiedSave.Write(activePath, keepBackup: true, out string writeError))
+                {
+                    message = $"保存失败，原存档未改动：{writeError}";
+                    DebugConsole.LogError($"[DedicatedBackup] Saving {Path.GetFileName(activePath)} failed; the previous file is untouched: {writeError}");
+                    DedicatedCommandHandler.BroadcastSystemNotice($"[Server] 警告：{message}");
+                    return false;
+                }
                 double elapsedMs = (MonotonicClock.Seconds - t0) * 1000.0;
 
                 _lastAutoSaveAt = MonotonicClock.Seconds;
                 if (GameClock.Instance != null)
                     _lastSavedGameTime = GameClock.Instance.GetTime();
+                // The save ran under a temporary name: tell the checkpoint service that the active save is fresh (it may copy it).
+                QuickCheckpointService.OnSaveFinished(activePath, isAutoSave: false, MonotonicClock.Seconds, failed: false);
 
                 long bytes = File.Exists(activePath) ? new FileInfo(activePath).Length : 0;
                 message = $"已保存 {Path.GetFileName(activePath)} ({bytes / 1024} KB, {elapsedMs:F0} ms)";
@@ -180,7 +201,25 @@ namespace ONI_Together.ServerMode
 
                 string saveFileName = Path.GetFileName(activePath);
                 string destSave = Path.Combine(destDir, saveFileName);
-                File.Copy(activePath, destSave, overwrite: true);
+                string damage = string.Empty;
+                bool whole = false;
+                try
+                {
+                    File.Copy(activePath, destSave, overwrite: true);
+                    whole = Shared.SharedUniverse.SaveFileVerifier.VerifySaveFile(destSave, out damage);
+                }
+                finally
+                {
+                    // An incomplete or damaged copy must not count as a backup (or push out a good one).
+                    if (!whole)
+                        DeleteFailedBackup(destDir);
+                }
+                if (!whole)
+                {
+                    message = $"备份失败：活动存档或其副本校验不通过（{damage}），旧备份未清理。";
+                    DebugConsole.LogError($"[DedicatedBackup] {message}");
+                    return false;
+                }
 
                 string pngSrc = Path.ChangeExtension(activePath, ".png");
                 if (File.Exists(pngSrc))
@@ -211,6 +250,12 @@ namespace ONI_Together.ServerMode
                 message = $"备份失败: {ex.Message}";
                 return false;
             }
+        }
+
+        private static void DeleteFailedBackup(string destDir)
+        {
+            try { Directory.Delete(destDir, recursive: true); }
+            catch (Exception ex) { DebugConsole.LogWarning($"[DedicatedBackup] Could not remove the incomplete backup '{Path.GetFileName(destDir)}': {ex.Message}"); }
         }
 
         private static int CopyDirectoryBestEffort(string sourceDir, string destDir)

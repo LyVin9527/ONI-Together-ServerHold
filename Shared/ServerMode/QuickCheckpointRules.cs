@@ -66,6 +66,16 @@ namespace Shared.ServerMode
                 p);
         }
 
+        /// <summary>
+        /// A file of the checkpoint folder that only exists while something runs: a spliced rollback save, a checkpoint being
+        /// copied or written. TryParseFileName knows none of them, so they are neither listed nor pruned.
+        /// </summary>
+        public static bool IsWorkFile(string? fileName)
+            => !string.IsNullOrEmpty(fileName)
+                && (fileName!.StartsWith("cp_splice_", StringComparison.OrdinalIgnoreCase)
+                    || (fileName.StartsWith("~adopt_", StringComparison.OrdinalIgnoreCase) && fileName.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
+                    || (fileName.StartsWith("cp_", StringComparison.OrdinalIgnoreCase) && fileName.EndsWith(".sav.tmp", StringComparison.OrdinalIgnoreCase)));
+
         public static bool TryParseFileName(string fileName, out QuickCheckpointMeta? meta)
         {
             meta = null;

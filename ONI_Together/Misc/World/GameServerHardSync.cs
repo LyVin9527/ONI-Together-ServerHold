@@ -39,6 +39,7 @@ namespace ONI_Together.Networking
 			numberOfClientsAtTimeOfSync = 0;
 			cyclesSinceLastHardSync = 0;
 			_unreadySince.Clear();
+			_waitingForSwap = false;
 		}
 
 		public static void ResetCycleCounter()
@@ -86,6 +87,18 @@ namespace ONI_Together.Networking
 				return;
 			}
 
+			if (SwapHoldsHardSync)
+			{
+				// The save sent to everyone would hold an empty planet; the clients are also still applying the swap.
+				if (!_waitingForSwap)
+				{
+					_waitingForSwap = true;
+					DebugConsole.Log("[HardSync] A live world rollback is running; the hard sync starts when it is done.");
+					CoroutineRunner.RunOne(HardSyncAfterSwap(consumeDailyUse));
+				}
+				return;
+			}
+
 			int remoteClientCount = 0;
 			foreach (var player in MultiplayerSession.ConnectedPlayers)
 			{
@@ -120,6 +133,22 @@ namespace ONI_Together.Networking
 			_unreadySince.Clear();
 			CoroutineRunner.RunOne(HardSyncCoroutine(generation, consumeDailyUse));
 			CoroutineRunner.RunOne(ReadyWatchdog(generation));
+		}
+
+		// A hard sync asked for during a live world rollback waits for its end (once, however often it was asked for).
+		private static bool _waitingForSwap;
+
+		private static bool SwapHoldsHardSync => ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked
+			|| ONI_Together.SharedUniverse.LiveWorldSwapService.IsAnyClientApplyingSwap();
+
+		private static IEnumerator HardSyncAfterSwap(bool consumeDailyUse)
+		{
+			int gen = _generation;
+			while (gen == _generation && MultiplayerSession.IsHostInSession && SwapHoldsHardSync)
+				yield return null;
+			_waitingForSwap = false;
+			if (gen == _generation && MultiplayerSession.IsHostInSession)
+				PerformHardSync(consumeDailyUse);
 		}
 
 		/// <summary>How long a client may stay unready after a hard sync before the host stops waiting for it.</summary>

@@ -20,6 +20,23 @@ namespace Shared.Sync
 		public float ExpireAt;
 	}
 
+	/// <summary>One progress bar: the object and which of its bars. Looked up for every bar every frame, so without boxing.</summary>
+	public readonly struct RemoteProgressKey : IEquatable<RemoteProgressKey>
+	{
+		public readonly int NetId;
+		public readonly int Kind;
+
+		public RemoteProgressKey(int netId, int kind)
+		{
+			NetId = netId;
+			Kind = kind;
+		}
+
+		public bool Equals(RemoteProgressKey other) => NetId == other.NetId && Kind == other.Kind;
+		public override bool Equals(object? obj) => obj is RemoteProgressKey other && Equals(other);
+		public override int GetHashCode() => unchecked((NetId * 397) ^ Kind);
+	}
+
 	public static class RemoteProgressInterpolator
 	{
 		public const float DefaultEntryTtl = 1.5f;

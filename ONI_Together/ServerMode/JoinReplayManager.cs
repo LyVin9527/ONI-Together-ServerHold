@@ -459,6 +459,7 @@ namespace ONI_Together.ServerMode
             try { packetId = PacketRegistry.GetPacketId(packet); }
             catch { packetId = 0; }
             bool isPriority = (sendType & PacketSendMode.Priority) != 0 || packet is IPriorityPacket;
+            bool isEventLane = (sendType & PacketSendMode.EventLane) != 0 || packet is IEventLanePacket;
 
             for (int i = 0; i < Sessions.Count; i++)
             {
@@ -467,7 +468,7 @@ namespace ONI_Together.ServerMode
                     continue;
                 int prevCount = s.Buffer.Count;
                 int prevBytes = s.Buffer.TotalBytes;
-                if (!s.Buffer.TryEnqueue(serialized, packetId, isPriority, now))
+                if (!s.Buffer.TryEnqueue(serialized, packetId, isPriority, now, isEventLane))
                 {
                     s.ExpiryLogged = true;
                     string safeName = DedicatedHealthFormatter.SanitizeInline(s.PlayerName, 40, $"Player#{s.InitialRequesterId}");
@@ -545,6 +546,7 @@ namespace ONI_Together.ServerMode
             WorldTimelineService.WakeDedicatedForOperationalHold();
             _isReplaying = true;
             int sentCount = 0;
+            int eventCount = 0;
             int failedCount = 0;
             long replayedBytes = 0;
             try
@@ -555,10 +557,12 @@ namespace ONI_Together.ServerMode
                 {
                     var entry = entries[i];
                     // Always send replay bursts on the single ordered Reliable channel (Channel 0) so
-                    // priority and non-priority mutations can never overtake each other across LiteNetLib channels.
+                    // priority and non-priority mutations can never overtake each other across LiteNetLib channels
+                    // (a site placed and finished during the join would come back as a site).
                     if (PacketSender.SendRawReplayBytesToPlayer(clientId, entry.Payload, PacketSendMode.Reliable))
                     {
                         sentCount++;
+                        if (entry.IsEventLane) eventCount++;
                         replayedBytes += entry.Payload != null ? entry.Payload.Length : 0;
                     }
                     else
@@ -575,6 +579,9 @@ namespace ONI_Together.ServerMode
                 }
                 else
                 {
+                    // What happens in the world from now on must not get there before the burst.
+                    if (sentCount > 0)
+                        Networking.Transport.Lan.LiteNetLibPacketSender.KeepEventsBehindReplay(player.Connection);
                     // Immediate state catch-up for ONLY the joining client (WorldTimelineState.OnClientReady,
                     // ConduitFlowSyncer, and SolidConduitSyncer run right after in ClientReadyStatusPacket).
                     OxySyncManager.SendDirtyCatchUpToPlayer(clientId);
@@ -617,7 +624,7 @@ namespace ONI_Together.ServerMode
             {
                 DebugConsole.Log(string.Format(
                     CultureInfo.InvariantCulture,
-                    "[HotJoin] Promoted conn={0} ('{1}') ip={2} rttMs={3} to Live: duration={4:F2}s barrierMs={5:F1} replayed={6}/{7} ({8:F1} KiB) failed={9} fallback=False.",
+                    "[HotJoin] Promoted conn={0} ('{1}') ip={2} rttMs={3} to Live: duration={4:F2}s barrierMs={5:F1} replayed={6}/{7} ({8:F1} KiB, events={10}) failed={9} fallback=False.",
                     clientId,
                     safePlayerName,
                     ip,
@@ -627,7 +634,8 @@ namespace ONI_Together.ServerMode
                     sentCount,
                     entries.Count,
                     replayedBytes / 1024.0,
-                    failedCount));
+                    failedCount,
+                    eventCount));
             }
             return true;
         }

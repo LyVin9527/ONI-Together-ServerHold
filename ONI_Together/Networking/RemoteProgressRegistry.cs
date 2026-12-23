@@ -13,17 +13,6 @@ namespace ONI_Together.Networking
 
 	internal static class RemoteProgressRegistry
 	{
-		private struct RemoteProgressKey
-		{
-			public int NetId;
-			public RemoteProgressKind Kind;
-
-			public override int GetHashCode()
-			{
-				return unchecked((NetId * 397) ^ (int)Kind);
-			}
-		}
-
 		private static readonly Dictionary<RemoteProgressKey, RemoteProgressSample> _states = new();
 
 		private static bool IsGloballyPaused()
@@ -35,11 +24,7 @@ namespace ONI_Together.Networking
 		{
 			using var _ = Profiler.Scope();
 
-			var key = new RemoteProgressKey
-			{
-				NetId = netId,
-				Kind = kind
-			};
+			var key = new RemoteProgressKey(netId, (int)kind);
 
 			float now = Time.time;
 			bool hasExisting = _states.TryGetValue(key, out var existing);
@@ -57,11 +42,7 @@ namespace ONI_Together.Networking
 		{
 			using var _ = Profiler.Scope();
 
-			var key = new RemoteProgressKey
-			{
-				NetId = netId,
-				Kind = kind
-			};
+			var key = new RemoteProgressKey(netId, (int)kind);
 
 			if (!_states.TryGetValue(key, out state))
 			{
@@ -119,11 +100,7 @@ namespace ONI_Together.Networking
 		{
 			using var _ = Profiler.Scope();
 
-			var key = new RemoteProgressKey
-			{
-				NetId = netId,
-				Kind = kind
-			};
+			var key = new RemoteProgressKey(netId, (int)kind);
 
 			if (!_states.Remove(key))
 			{

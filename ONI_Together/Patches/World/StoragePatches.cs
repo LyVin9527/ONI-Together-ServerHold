@@ -222,6 +222,8 @@ namespace ONI_Together.Patches.World
                             identity.AnnouncedToClients = true;
                             identity.RemovalBroadcastSent = false;
                         }
+                        if (identity != null)
+                            identity.StoreSentAt = Shared.Time.MonotonicClock.Seconds;
 
                         PacketSender.SendToAllClients(new StorageItemPacket
                         {

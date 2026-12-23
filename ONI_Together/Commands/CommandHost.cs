@@ -3,6 +3,7 @@ using System.Text;
 using ONI_Together.DebugTools;
 using ONI_Together.Networking;
 using ONI_Together.ServerMode;
+using ONI_Together.SharedUniverse;
 using Shared.Commands;
 using Shared.ServerMode;
 using Shared.Time;
@@ -15,7 +16,8 @@ namespace ONI_Together.Commands
 	/// applies them once, answers the issuing client with a <see cref="CommandResult"/> and sends every other client the
 	/// host's resulting state of the cells. A command is applied in one frame and judged in the next (spawns and
 	/// destroys of the frame are settled, new objects have their NetId), and a player's next command waits for that,
-	/// so each result describes exactly the state after its own command.
+	/// so each result describes exactly the state after its own command. A run of settings shares its frames
+	/// (<see cref="PacedCommandQueue{TCommand,TApplied}"/>).
 	/// </summary>
 	internal static class CommandHost
 	{
@@ -26,18 +28,11 @@ namespace ONI_Together.Commands
 			public IPlayerCommandHandler Handler;
 			public bool Applied;
 			public long Tick;
-			public int Frame;
-		}
-
-		private sealed class PlayerQueue
-		{
-			public readonly Queue<CommandEnvelope> Ready = new Queue<CommandEnvelope>();
-			public Outgoing Judging;
 		}
 
 		private static readonly CommandSequencer<CommandEnvelope, CommandResult> _sequencer =
 			new CommandSequencer<CommandEnvelope, CommandResult>(maxBuffered: 64, maxCachedResults: 128, gapTimeoutSeconds: 3.0);
-		private static readonly Dictionary<ulong, PlayerQueue> _queues = new Dictionary<ulong, PlayerQueue>();
+		private static readonly Dictionary<ulong, PacedCommandQueue<CommandEnvelope, Outgoing>> _queues = new Dictionary<ulong, PacedCommandQueue<CommandEnvelope, Outgoing>>();
 
 		/// <summary>Commands refused without being applied (lost, overflow): a resend gets the same answer and is never applied later.</summary>
 		private static readonly Dictionary<(ulong Player, uint Session, uint Sequence), CommandResult> _refused = new Dictionary<(ulong Player, uint Session, uint Sequence), CommandResult>();
@@ -77,6 +72,26 @@ namespace ONI_Together.Commands
 		/// <summary>Simulation tick: 200 ms steps of game time since the colony began (GameClock), the same on every machine.</summary>
 		public static long ServerTick => GameClock.Instance != null ? (long)(GameClock.Instance.GetTime() * 5f) : 0;
 
+		/// <summary>What the player is told about a command refused by <see cref="IsHeldBySwap"/>.</summary>
+		public const string HeldBySwapText = "该星球正在回档，请稍候";
+
+		/// <summary>
+		/// The cell's planet is being rolled back in place, or a client still has to confirm that it applied the rollback:
+		/// what a command changes there now would be missing on that client for good (<see cref="SwapCommandGate"/>).
+		/// </summary>
+		public static bool IsHeldBySwap(int cell)
+		{
+			bool swapping = LiveWorldSwapService.IsSwapInProgress;
+			if ((!swapping && !LiveWorldSwapService.HasAnyPendingClientAcks) || !Grid.IsValidCell(cell))
+				return false;
+			int world = Grid.WorldIdx[cell];
+			int swappingWorld = LiveWorldSwapGuard.SwappingWorldId;
+			return SwapCommandGate.ShouldRefuse(
+				pendingAck: LiveWorldSwapService.IsWorldWaitingForClientAcks(world),
+				swapping: swapping,
+				cellInRect: swappingWorld < 0 || swappingWorld == world);
+		}
+
 		public static bool IsObstacle(int cell) => _obstacles.Count > 0 && _obstacles.Contains(cell);
 		public static IReadOnlyCollection<int> Obstacles => _obstacles;
 		public static void AddObstacle(int cell) => _obstacles.Add(cell);
@@ -103,6 +118,8 @@ namespace ONI_Together.Commands
 		{
 			CommandRunner.Ensure();
 			Received++;
+			// A dedicated server with every planet paused idles at a few frames a second, and commands go by the frame.
+			WorldTimelineService.WakeDedicatedForOperationalHold();
 			if (_refused.TryGetValue((envelope.PlayerId, envelope.Session, envelope.Sequence), out var refusal))
 			{
 				Duplicates++;
@@ -152,8 +169,21 @@ namespace ONI_Together.Commands
 
 		public static void ForgetPlayer(ulong playerId)
 		{
+			if (_queues.TryGetValue(playerId, out var queue))
+			{
+				_queues.Remove(playerId);
+				try
+				{
+					// What was applied in this frame has changed the world: the other players still have to be told.
+					if (MultiplayerSession.IsHostInSession)
+						queue.JudgeApplied(Judge);
+				}
+				catch (System.Exception ex)
+				{
+					DebugConsole.LogWarning($"[Commands] Telling the others what {playerId} did last failed: {ex.Message}");
+				}
+			}
 			_sequencer.Forget(playerId);
-			_queues.Remove(playerId);
 		}
 
 		public static void ResetOnLevelLoad()
@@ -170,9 +200,11 @@ namespace ONI_Together.Commands
 		private static void Enqueue(CommandEnvelope command)
 		{
 			if (!_queues.TryGetValue(command.PlayerId, out var queue))
-				_queues[command.PlayerId] = queue = new PlayerQueue();
-			queue.Ready.Enqueue(command);
+				_queues[command.PlayerId] = queue = new PacedCommandQueue<CommandEnvelope, Outgoing>();
+			queue.Enqueue(command);
 		}
+
+		private static PlayerCommandKind KindOf(CommandEnvelope command) => command.Kind;
 
 		public static void Tick()
 		{
@@ -209,16 +241,7 @@ namespace ONI_Together.Commands
 			}
 
 			foreach (var queue in _queues.Values)
-			{
-				if (queue.Judging != null && queue.Judging.Frame < Time.frameCount)
-				{
-					var judged = queue.Judging;
-					queue.Judging = null;
-					Judge(judged);
-				}
-				if (queue.Judging == null && queue.Ready.Count > 0)
-					queue.Judging = Apply(queue.Ready.Dequeue());
-			}
+				queue.Tick(Time.frameCount, KindOf, Apply, Judge);
 		}
 
 		private static Outgoing Apply(CommandEnvelope envelope)
@@ -231,7 +254,7 @@ namespace ONI_Together.Commands
 			_byKind.TryGetValue(envelope.Kind, out long count);
 			_byKind[envelope.Kind] = count + 1;
 
-			var outgoing = new Outgoing { Envelope = envelope, Context = context, Tick = ServerTick, Frame = Time.frameCount };
+			var outgoing = new Outgoing { Envelope = envelope, Context = context, Tick = ServerTick };
 			if (!CommandHandlers.TryGet(envelope.Kind, out var handler))
 			{
 				context.Builder.Fail(CommandReason.UnknownKind, envelope.Kind.ToString());
@@ -396,9 +419,12 @@ namespace ONI_Together.Commands
 		{
 			if (!_queues.TryGetValue(envelope.PlayerId, out var queue))
 				return false;
-			if (Same(queue.Judging?.Envelope, envelope))
-				return true;
-			foreach (var waiting in queue.Ready)
+			foreach (var applied in queue.Judging)
+			{
+				if (Same(applied.Envelope, envelope))
+					return true;
+			}
+			foreach (var waiting in queue.Waiting)
 			{
 				if (Same(waiting, envelope))
 					return true;
@@ -415,7 +441,7 @@ namespace ONI_Together.Commands
 		{
 			int count = 0;
 			foreach (var queue in _queues.Values)
-				count += queue.Ready.Count + (queue.Judging != null ? 1 : 0);
+				count += queue.Count;
 			return count;
 		}
 

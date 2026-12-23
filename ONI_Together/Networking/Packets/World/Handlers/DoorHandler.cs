@@ -121,6 +121,8 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 				{
 					selectable.RemoveStatusItem(Db.Get().BuildingStatusItems.ChangeDoorControlState);
 				}
+				// As Door.ApplyControlState does: the open panels of this door listen to it.
+				door.Trigger((int)GameHashes.DoorStateChanged, door);
 				return true;
 			}
 

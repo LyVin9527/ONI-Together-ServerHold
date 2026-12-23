@@ -210,7 +210,10 @@ namespace ONI_Together.SharedUniverse
 			_spec = dialog;
 			_dialog = dialog.Build();
 			if (_dialog.TryGetComponent(out KScreen screen))
+			{
+				screen.ConsumeMouseScroll = true; // the wheel scrolls the list, not the camera behind it
 				screen.Activate();
+			}
 		}
 
 		private static IUIComponent BuildRows(HomePickerView view)

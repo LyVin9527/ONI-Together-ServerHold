@@ -477,6 +477,13 @@ namespace ONI_Together.ServerMode
                     WorldPauseOpKind.ResumeWorld,
                     wid,
                     isHost: true);
+                if (WorldTimelineService.IsWorldPaused(wid))
+                {
+                    LogCommandRejection(senderPeerId, DedicatedCommandKind.Unpause, actorTag, $"/unpause world {wid}", res, isWarning: false);
+                    return LiveWorldSwapService.IsWorldLockedForSwap(PerPlayerOwnership.HomeWorldOf(wid))
+                        ? $"星球 w{wid} 正在回档，等所有玩家同步完成后再恢复。"
+                        : $"星球 w{wid} 仍处于暂停：{res}";
+                }
                 broadcastPublic = true;
                 publicNotice = $"[Server] {actor} 恢复了星球 w{wid} ({PodMailState.WorldName(wid)})。";
                 if (!isConsole)
@@ -487,13 +494,15 @@ namespace ONI_Together.ServerMode
             bool explicitAll = parsed.Args.Length > 0 && parsed.Args[0].Equals("all", StringComparison.OrdinalIgnoreCase);
             if (explicitAll)
             {
-                int resumed = WorldTimelineService.ResumeAllPausedWorldsForOp();
+                int resumed = WorldTimelineService.ResumeAllPausedWorldsForOp(out var locked);
                 WorldTimelineService.SetManualGlobalPauseByOp(false);
                 broadcastPublic = true;
-                publicNotice = $"[Server] 管理员 {actor} 恢复了全部星球与全服运行。";
+                string held = locked.Count == 0 ? string.Empty
+                    : $"（{string.Join("、", locked.ConvertAll(id => $"w{id} {PodMailState.WorldName(id)}"))} 正在回档，同步完成后再恢复）";
+                publicNotice = $"[Server] 管理员 {actor} 恢复了{(locked.Count == 0 ? "全部" : "其他")}星球与全服运行{held}。";
                 if (!isConsole)
-                    DebugConsole.Log($"[DedicatedCmd] Executed actor={actorTag} cmd='/unpause all' resumed={resumed}");
-                return $"已解除全服暂停并恢复 {resumed} 颗已暂停星球。";
+                    DebugConsole.Log($"[DedicatedCmd] Executed actor={actorTag} cmd='/unpause all' resumed={resumed} lockedForSwap={locked.Count}");
+                return $"已解除全服暂停并恢复 {resumed} 颗已暂停星球{held}。";
             }
 
             WorldTimelineService.SetManualGlobalPauseByOp(false);
@@ -530,10 +539,11 @@ namespace ONI_Together.ServerMode
                 return "你尚未认领任何星球，无法保存检查点。";
             }
 
-            if (QuickCheckpointService.IsReloading || GameServerHardSync.IsHardSyncInProgress)
+            if (QuickCheckpointService.IsReloading || GameServerHardSync.IsHardSyncInProgress
+                || ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked)
             {
                 LogCommandRejection(senderPeerId, DedicatedCommandKind.Checkpoint, actorTag, "/checkpoint", "busy", isWarning: false);
-                return "当前正在执行读档或硬同步，请稍候再保存检查点。";
+                return "当前正在执行读档、回档或硬同步，请稍候再保存检查点。";
             }
 
             // One checkpoint per cooldown for the whole server, so several players cannot queue saves; the console is exempt.

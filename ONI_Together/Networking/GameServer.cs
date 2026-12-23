@@ -77,6 +77,7 @@ namespace ONI_Together.Networking
 			{
 				int count = NetworkIdentityRegistry.RebuildFromScene();
 				DebugConsole.Log($"[GameServer] Identity registry rebuilt from the loaded world: {count} objects");
+				ONI_Together.SharedUniverse.LiveWorldSwapService.RefreshGeoTunerSwitchChoresAllWorlds();
 			}
 
 			SetState(ServerState.Preparing);

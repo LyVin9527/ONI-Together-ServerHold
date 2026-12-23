@@ -8,6 +8,7 @@ using ONI_Together.Networking;
 using ONI_Together.ServerMode;
 using Shared.SharedUniverse;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace ONI_Together.SharedUniverse
 {
@@ -41,6 +42,65 @@ namespace ONI_Together.SharedUniverse
 		private string _cachedTitle = string.Empty;
 		private List<int> _cachedMyWorlds = new List<int>();
 		private bool _cachedAnyMineRunning;
+
+		private BarShield _shield;
+		private int _barDrawnFrame = -1;
+
+		/// <summary>
+		/// The game knows nothing of IMGUI: a click on a button of the bar also went to the tool behind it (a deconstruct order on the
+		/// cell under "pause"), and the wheel zoomed the camera. An invisible panel of the bar's size takes both.
+		/// </summary>
+		private sealed class BarShield : KScreen
+		{
+			public RectTransform Area;
+
+			public static BarShield Create()
+			{
+				// Not kept over a scene change: the game's screen stack is not either.
+				var root = new GameObject("OniTogetherTimelineBarShield");
+				var canvas = root.AddComponent<Canvas>();
+				canvas.renderMode = RenderMode.ScreenSpaceOverlay; // without a scaler one unit is one pixel, as in IMGUI
+				canvas.sortingOrder = 32767; // IMGUI is over everything (the game's UnityMouseCatcherUI does the same)
+				root.AddComponent<GraphicRaycaster>();
+
+				var panel = new GameObject("Area", typeof(RectTransform));
+				panel.transform.SetParent(root.transform, false);
+				var area = (RectTransform)panel.transform;
+				area.anchorMin = area.anchorMax = area.pivot = new Vector2(0f, 1f);
+				var image = panel.AddComponent<Image>();
+				image.color = Color.clear;
+				image.raycastTarget = true;
+
+				var shield = panel.AddComponent<BarShield>();
+				shield.Area = area;
+				shield.ConsumeMouseScroll = true;
+				shield.activateOnSpawn = true;
+				return shield;
+			}
+
+			/// <summary>IMGUI coordinates: y goes down from the top edge.</summary>
+			public void Cover(Rect rect)
+			{
+				Area.anchoredPosition = new Vector2(rect.x, -rect.y);
+				Area.sizeDelta = rect.size;
+			}
+		}
+
+		private void CoverBar(Rect rect)
+		{
+			_barDrawnFrame = Time.frameCount;
+			if (_shield == null)
+				_shield = BarShield.Create();
+			else if (!_shield.gameObject.activeSelf)
+				_shield.Show(true);
+			_shield.Cover(rect);
+		}
+
+		private void UncoverHiddenBar()
+		{
+			if (_shield != null && _shield.gameObject.activeSelf && Time.frameCount - _barDrawnFrame > 1)
+				_shield.Show(false);
+		}
 
 		public static bool IsAlive => _instance != null;
 
@@ -76,6 +136,11 @@ namespace ONI_Together.SharedUniverse
 
 		private void OnDestroy()
 		{
+			if (_shield != null)
+			{
+				Destroy(_shield.transform.parent.gameObject);
+				_shield = null;
+			}
 			if (_bgTex != null)
 			{
 				Destroy(_bgTex);
@@ -87,6 +152,7 @@ namespace ONI_Together.SharedUniverse
 
 		private void Update()
 		{
+			UncoverHiddenBar();
 			if (!MultiplayerSession.InActiveSession || !Utils.IsInGame())
 				return;
 
@@ -140,8 +206,12 @@ namespace ONI_Together.SharedUniverse
 			WorldPauseReason reason = WorldPauseReason.None;
 			if (state.Model.TryGetEntry(activeWorld, out var entry) && entry != null)
 			{
-				localCycle = entry.ActiveCycle;
-				localPct = entry.ActiveCyclePercent;
+				// A rocket in flight is only listed because it was frozen with its owner's planets; it runs on the global clock.
+				if (WorldClockService.ResolveClockWorldId(activeWorld) >= 0)
+				{
+					localCycle = entry.ActiveCycle;
+					localPct = entry.ActiveCyclePercent;
+				}
 				reason = entry.PauseReason;
 			}
 
@@ -207,7 +277,9 @@ namespace ONI_Together.SharedUniverse
 			float x = (Screen.width - width) * 0.5f;
 			float y = 8f;
 
-			GUILayout.BeginArea(new Rect(x, y, width, height), _boxStyle);
+			var bar = new Rect(x, y, width, height);
+			CoverBar(bar);
+			GUILayout.BeginArea(bar, _boxStyle);
 			GUILayout.BeginVertical();
 
 			GUILayout.Label(_cachedTitle, isPaused ? _pausedLabelStyle : _labelStyle);

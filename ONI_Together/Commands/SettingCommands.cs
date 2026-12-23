@@ -35,33 +35,33 @@ namespace ONI_Together.Commands
 		private static readonly int Checkbox = Shared.Helpers.DeterministicHash.Hash32("Checkbox");
 		private static readonly int QueueToggleable = Shared.Helpers.DeterministicHash.Hash32("QueueToggleable");
 		private static readonly int UprootPlant = Shared.Helpers.DeterministicHash.Hash32("UprootPlant");
-		private static readonly int StorageFilterSet = Shared.Helpers.DeterministicHash.Hash32("StorageFilterSet");
 		private static readonly int GeoTunerGeyser = Shared.Helpers.DeterministicHash.Hash32("GeoTunerGeyser");
 
 		/// <summary>
-		/// Which setting a Setting command changes (PendingCommandTable part): a newer pending change of another setting
-		/// of the building does not settle this one. The add / remove / set of a storage filter are one setting, as are the
-		/// tag and element filters; 0 (unreadable) stands for every setting.
+		/// Which setting a Setting command changes (PendingCommandTable part, <see cref="SettingParts"/>): a newer pending change
+		/// of another setting of the building does not settle this one. 0 (unreadable) stands for every setting.
 		/// </summary>
 		internal static int PartOf(byte[] data)
 		{
 			try
 			{
-				var packet = Read(data);
-				if (packet == null)
-					return 0;
-				int hash = packet.ConfigHash;
-				if (hash == StorageFilterAdd || hash == StorageFilterRemove || hash == StorageFilterSet)
-					return StorageFilterAdd;
-				if (hash == FilterTag || hash == FilterTagString || hash == FilterElement)
-					return FilterTag;
-				return hash;
+				return PartOf(Read(data));
 			}
 			catch (System.Exception)
 			{
 				return 0;
 			}
 		}
+
+		private static int PartOf(BuildingConfigPacket packet) => SettingParts.Of(packet.ConfigHash, packet.StringValue, packet.SliderIndex);
+
+		/// <summary>
+		/// Client: this player's own change of the same setting of the same building is not answered yet. The host takes the
+		/// commands one after the other, so what it relays now is older; the answer settles the value.
+		/// </summary>
+		internal static bool IsOwnChangePending(BuildingConfigPacket packet) =>
+			CommandClient.Table.Count > 0
+			&& CommandClient.Table.HasNewerTouching(packet.Cell, 0, PlayerCommandKind.Setting, PartOf(packet));
 
 		private static AccessTools.FieldRef<Toggleable, List<KeyValuePair<IToggleHandler, Chore>>> _toggleTargets;
 		private static bool _toggleTargetsTried;
@@ -176,44 +176,12 @@ namespace ONI_Together.Commands
 			try
 			{
 				bool handled = BuildingConfigHandlerRegistry.TryHandle(go, packet);
-				RefreshSideScreen(go);
+				ONI_Together.Patches.World.SideScreen.SideScreenRefresh.Request(go, packet.ConfigHash);
 				return handled;
 			}
 			finally
 			{
 				BuildingConfigPacket.IsApplyingPacket = was;
-			}
-		}
-
-		private static void RefreshSideScreen(GameObject go)
-		{
-			try
-			{
-				if (ONI_Together.Misc.Utils.IsAnyTextInputFocused())
-					return;
-				// Refresh ReceptacleSideScreen (Incubator / Planter / Pedestal) in-place instead of
-				// Select(null)/Select(selectable) teardown which flickers and wipes the egg picker.
-				if (ONI_Together.Patches.World.SideScreen.ReceptacleSideScreenSync.TryRefreshOpenSideScreen(go))
-					return;
-				// Avoid tearing down and resetting scroll/expansion state on TreeFilterable (Conveyor Loader / Storage Bin)
-				// or GeoTuner side screens on every echoed checkbox/selection update.
-				if (go.GetComponent<TreeFilterable>() != null)
-					return;
-				if (go.GetSMI<GeoTuner.Instance>() != null)
-				{
-					if (DetailsScreen.Instance != null && DetailsScreen.Instance.target == go)
-						go.Trigger(1980521255); // GeoTunerSideScreen RefreshOptions subscription
-					return;
-				}
-				if (go.TryGetComponent<KSelectable>(out var selectable) && SelectTool.Instance != null && SelectTool.Instance.selected == selectable)
-				{
-					SelectTool.Instance.Select(null, true);
-					SelectTool.Instance.Select(selectable, true);
-				}
-			}
-			catch (System.Exception ex)
-			{
-				DebugConsole.Log($"[Commands] Side screen refresh failed: {ex.Message}");
 			}
 		}
 
@@ -346,6 +314,7 @@ namespace ONI_Together.Commands
 			public GameObject Target;
 			public CommandReason Reason;
 			public string Text;
+			public bool Relay;
 		}
 
 		public override void ApplyOnHost(HostApplyContext context)
@@ -376,6 +345,12 @@ namespace ONI_Together.Commands
 				if (context.IsObstacle(entry.Cell))
 				{
 					item.Reason = CommandReason.Obstacle;
+					continue;
+				}
+				if (CommandHost.IsHeldBySwap(entry.Cell))
+				{
+					item.Reason = CommandReason.HostState;
+					item.Text = CommandHost.HeldBySwapText;
 					continue;
 				}
 				bool handled = false;
@@ -430,11 +405,12 @@ namespace ONI_Together.Commands
 					item.Text = $"{item.Target.GetProperName()} ignores setting {item.Packet.ConfigHash}";
 					continue;
 				}
-				// Relay to other clients (or all clients including sender when client Prefix deferred local apply).
-				var exclude = ONI_Together.Networking.Packets.World.Handlers.InteractionAndDlcHandler.NeedsEchoToSender(item.Packet.ConfigHash)
-					? new HashSet<ulong> { MultiplayerSession.HostUserID }
-					: new HashSet<ulong> { MultiplayerSession.HostUserID, context.Envelope.PlayerId };
-				PacketSender.SendToAllExcluding(item.Packet, exclude);
+				// What the sender's client left to the host (its Prefix did not apply it) goes back to every client at once, the rest
+				// to the others together with the answer.
+				if (ONI_Together.Networking.Packets.World.Handlers.InteractionAndDlcHandler.NeedsEchoToSender(item.Packet.ConfigHash))
+					PacketSender.SendToAllExcluding(item.Packet, new HashSet<ulong> { MultiplayerSession.HostUserID });
+				else
+					item.Relay = true;
 			}
 		}
 
@@ -450,6 +426,14 @@ namespace ONI_Together.Commands
 				var target = item.Target;
 				byte[] state = target != null && item.Packet != null ? ReadBack(target, item.Packet) : null;
 				int netId = target != null ? CommandHost.NetIdOf(target) : 0;
+				if (item.Relay && target != null)
+				{
+					// Answers and relays leave in the order the host made the changes, so that of two that crossed every client keeps
+					// the later one. The others get the value the building has now, where it can be read: not every handler takes a
+					// request as it is.
+					PacketSender.SendToAllExcluding(state.Length > 0 ? Corrective(item.Packet, state) : item.Packet,
+						new HashSet<ulong> { MultiplayerSession.HostUserID, context.Envelope.PlayerId });
+				}
 				if (item.Reason != CommandReason.None)
 					context.Builder.Rejected(i, entry.Cell, item.Reason, item.Text, state, null, netId);
 				else if (state != null && state.Length > 0 && !Blob.Equal(state, entry.Predicted))

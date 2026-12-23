@@ -29,6 +29,8 @@ namespace ONI_Together.ServerMode
     {
         private const double HeartbeatIntervalSeconds = 5.0;
         private const double IdleCheckIntervalSeconds = 1.0;
+        /// <summary>A live world rollback takes 2-3 s; past this the last save is refused rather than written half empty.</summary>
+        private const double ShutdownSwapWaitSeconds = 30.0;
 
         private static readonly double ProcessBootMonotonicSec = MonotonicClock.Seconds;
         private static readonly Shared.ServerMode.FrameTimeStats FrameStats = new Shared.ServerMode.FrameTimeStats(Shared.ServerMode.FrameTimeStats.DefaultCapacity);
@@ -92,6 +94,11 @@ namespace ONI_Together.ServerMode
             EnsureBehaviour();
 
             var cfg = DedicatedServerConfig.LoadOrCreate(createIfMissing: true);
+            if (DedicatedServerConfig.LoadProblem.Length > 0)
+            {
+                RefuseToStart();
+                return;
+            }
             DedicatedServerConfig.ApplyToModConfiguration();
             EnsureShutdownCallbackRegistered();
             DedicatedWebBridge.OnMainMenuEntered();
@@ -115,6 +122,24 @@ namespace ONI_Together.ServerMode
             _autoBootTriggered = true;
             CoroutineRunner.RunOne(AutoBootFromMainMenuRoutine());
         }
+
+        /// <summary>
+        /// The settings file has a mistake in it. With the defaults the server would listen on another port, without its password,
+        /// and maybe host another save, and the next /op would write them over the file.
+        /// </summary>
+        private static void RefuseToStart()
+        {
+            if (_refused)
+                return;
+            _refused = true;
+            DebugConsole.LogError($"[DedicatedBootstrap] The server does not start: its settings file cannot be used. {DedicatedServerConfig.LoadProblem} Nothing was changed; correct the file (or delete it for the defaults) and start again.");
+            WriteStatusHeartbeat("config_error");
+            if (!DedicatedServerConfig.HasDedicatedLaunchFlag)
+                return; // a normal game with the server option on: it stays in the main menu
+            RequestGracefulShutdown("unusable settings file");
+        }
+
+        private static bool _refused;
 
         /// <summary>Called once the dedicated host session is active inside a loaded colony.</summary>
         internal static void OnHostSessionStarted()
@@ -206,6 +231,18 @@ namespace ONI_Together.ServerMode
                 yield break;
             }
 
+            if (!Shared.SharedUniverse.SaveFileVerifier.VerifySaveFile(resolvedSave, out string damage))
+            {
+                string damagedSave = resolvedSave!;
+                resolvedSave = HostLoadRecovery.ReplaceBeforeLoad(damagedSave, damage);
+                if (string.IsNullOrEmpty(resolvedSave))
+                {
+                    DebugConsole.LogError($"[DedicatedBootstrap] '{damagedSave}' is damaged ({damage}) and no other usable save of this colony was found. Restore one from backups/ or set SavePath in dedicated_server.json.");
+                    WriteStatusHeartbeat("waiting_for_save");
+                    yield break;
+                }
+            }
+
             DebugConsole.Log($"[DedicatedBootstrap] Auto-loading '{resolvedSave}' and hosting on UDP/TCP port {cfg.Port}/{cfg.Port + 1} (maxPlayers={cfg.MaxPlayers})...");
             WriteStatusHeartbeat("loading");
 
@@ -230,7 +267,17 @@ namespace ONI_Together.ServerMode
                 yield return null;
             }
 
-            if (Utils.IsInGame() && SaveLoader.Instance != null)
+            // A planet being rolled back in place is empty for a few frames. Wait for the end of the swap (or of its fallback,
+            // which puts the finished rollback into the active save) instead of saving that or skipping the last save.
+            double swapWaitFrom = MonotonicClock.Seconds;
+            while (LiveWorldSwapService.IsSwapInProgress && MonotonicClock.Seconds - swapWaitFrom < ShutdownSwapWaitSeconds)
+                yield return null;
+
+            if (QuickCheckpointService.IsReloading)
+            {
+                DebugConsole.Log("[DedicatedBootstrap] A rollback reload is running: the active save already holds its result, no final save.");
+            }
+            else if (Utils.IsInGame() && SaveLoader.Instance != null)
             {
                 try
                 {
@@ -254,8 +301,10 @@ namespace ONI_Together.ServerMode
                 DebugConsole.LogWarning($"[DedicatedBootstrap] WaitAllBackgroundSaves failed: {ex.Message}");
             }
 
-            // Give LiteNetLib a brief window to flush the disconnect notice.
-            yield return new WaitForSecondsRealtime(0.3f);
+            // Give LiteNetLib a brief window to flush the disconnect notice. Not during a rollback reload: its scene change
+            // (0.45 s after it started) would end this coroutine and the server would never stop.
+            if (!QuickCheckpointService.IsReloading)
+                yield return new WaitForSecondsRealtime(0.3f);
 
             CompleteShutdownDirect();
         }
@@ -282,7 +331,9 @@ namespace ONI_Together.ServerMode
             }
 
             DedicatedDiagnostics.ResetOnShutdown();
-            WriteStatusHeartbeat("stopped");
+            // "stopped" tells the watchdog that somebody stopped the server. After this error it is to try again: the file may be
+            // corrected by then, or have been in use for a moment only.
+            WriteStatusHeartbeat(_refused ? "config_error" : "stopped");
 
             try
             {
@@ -387,7 +438,8 @@ namespace ONI_Together.ServerMode
             [JsonProperty("activeWorlds")] public int ActiveWorlds;
             [JsonProperty("effectiveSpeed")] public int EffectiveSpeed;
             [JsonProperty("speedLimiter")] public string SpeedLimiter = string.Empty;
-            [JsonProperty("memoryMB")] public long MemoryMB;
+            [JsonProperty("memoryMB")] public long MemoryMB; // the working set: says little about a leak
+            [JsonProperty("privateMB")] public long PrivateMB;
             [JsonProperty("hotJoinSessions")] public int HotJoinSessions;
         }
 
@@ -451,6 +503,7 @@ namespace ONI_Together.ServerMode
                 EffectiveSpeed = effectiveSpeed,
                 SpeedLimiter = GameSpeedSyncer.LastDecision.LimitingPlayerName ?? string.Empty,
                 MemoryMB = memMb,
+                PrivateMB = DedicatedMemory.PrivateMB(),
                 HotJoinSessions = JoinReplayManager.ActiveSessionCount,
             };
         }
@@ -683,6 +736,9 @@ namespace ONI_Together.ServerMode
             {
                 DebugConsole.LogError($"[DedicatedBootstrap] MainMenu auto-boot failed: {ex}");
             }
+
+            // Any host, dedicated or not: back here because its save could not be loaded.
+            HostLoadRecovery.ResumeFromMainMenu();
         }
     }
 }

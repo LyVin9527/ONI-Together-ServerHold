@@ -12,9 +12,9 @@ namespace ONI_Together.SharedUniverse
 	/// <list type="bullet">
 	/// <item>Steam transport: <c>steam:&lt;SteamID64&gt;</c>.</item>
 	/// <item>LAN/custom transports: a GUID created once and stored as <c>player_key.txt</c> next to the mod's shared
-	/// <c>config.json</c> (<c>mods/config/&lt;staticID&gt;/</c>, survives mod updates). Not the SteamID: two instances
-	/// on one machine/account (local test harness) must stay distinct, and the harness's Klei-root redirect gives each
-	/// instance its own config folder.</item>
+	/// <c>config.json</c> (<c>mods/config/ONI_Together/</c>: the options library names the folder after the assembly, not
+	/// after the staticID; survives mod updates). Not the SteamID: two instances on one machine/account (local test
+	/// harness) must stay distinct, and the harness's Klei-root redirect gives each instance its own config folder.</item>
 	/// <item><c>ONI_TOGETHER_PLAYER_KEY</c> overrides both (runtime tests).</item>
 	/// </list>
 	/// </summary>
@@ -22,7 +22,6 @@ namespace ONI_Together.SharedUniverse
 	{
 		public const string EnvOverride = "ONI_TOGETHER_PLAYER_KEY";
 		public const string FileName = "player_key.txt";
-		public const string LegacyStaticId = "ONI_Together";
 
 		private static string _guidKey;
 		private static bool _warnedEnv;
@@ -83,15 +82,9 @@ namespace ONI_Together.SharedUniverse
 						return _guidKey;
 					}
 
-					DebugConsole.LogWarning($"[SharedUniverse] {path} does not hold a guid key; creating a new one.");
-					File.Delete(path);
-				}
-
-				string migrated = TryMigrateLegacyGuidKey(path);
-				if (migrated != null)
-				{
-					_guidKey = migrated;
-					return _guidKey;
+					// Kept: this file is the player's claim to its planets.
+					string kept = Shared.Helpers.SettingsFile.SetAside(path, System.DateTime.Now);
+					DebugConsole.LogWarning($"[SharedUniverse] {path} does not hold a guid key (kept as {kept}); creating a new one.");
 				}
 
 				string created = PlayerKey.NewGuidKey();
@@ -111,42 +104,6 @@ namespace ONI_Together.SharedUniverse
 			}
 
 			return _guidKey;
-		}
-
-		private static string TryMigrateLegacyGuidKey(string targetPath)
-		{
-			try
-			{
-				string configDir = Path.GetDirectoryName(targetPath);
-				string parentDir = string.IsNullOrEmpty(configDir) ? null : Path.GetDirectoryName(configDir);
-				if (string.IsNullOrEmpty(parentDir))
-					return null;
-
-				string legacyPath = Path.Combine(parentDir, LegacyStaticId, FileName);
-				if (string.Equals(legacyPath, targetPath, System.StringComparison.OrdinalIgnoreCase) || !File.Exists(legacyPath))
-					return null;
-
-				if (!PlayerKey.TryNormalize(File.ReadAllText(legacyPath), out string stored)
-					|| !stored.StartsWith(PlayerKey.GuidScheme, System.StringComparison.Ordinal))
-				{
-					DebugConsole.LogWarning($"[SharedUniverse] Legacy key file {legacyPath} does not hold a guid key; skipping migration.");
-					return null;
-				}
-
-				string dir = Path.GetDirectoryName(targetPath);
-				if (!string.IsNullOrEmpty(dir))
-					Directory.CreateDirectory(dir);
-				string tmp = targetPath + ".tmp";
-				File.WriteAllText(tmp, stored + "\n");
-				File.Move(tmp, targetPath);
-				DebugConsole.Log($"[SharedUniverse] Migrated legacy player key {PlayerKey.Abbreviate(stored)} from {legacyPath} to {targetPath}");
-				return stored;
-			}
-			catch (System.Exception ex)
-			{
-				DebugConsole.LogWarning($"[SharedUniverse] Could not migrate legacy player key to {targetPath}: {ex.Message}");
-				return null;
-			}
 		}
 	}
 }

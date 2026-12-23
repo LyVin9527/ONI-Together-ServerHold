@@ -78,7 +78,7 @@ namespace ONI_Together.Networking.Synchronization
 		private static readonly Dictionary<int, double> UnresolvedChunkBackoffUntil = new Dictionary<int, double>();
 		// perf/net M8 (B-F11): flow buffers whose corrections keep flipping between spawn and remove.
 		private static readonly Shared.Perf.FlipTracker<int> FlowBufferFlips = new Shared.Perf.FlipTracker<int> { WindowSeconds = 60.0, Threshold = 3 };
-		private const double FlowBufferFlipBackoffSeconds = 120.0;
+		private static readonly FlippingHolders Flipping = new FlippingHolders();
 		private static readonly DiagnosticLogRateLimiter<int> FlipBackoffLogLimiter = new DiagnosticLogRateLimiter<int>(256);
 
 		/// <summary>Pumps, vents, toilets and converters refill and drain their buffers every tick on both sides.</summary>
@@ -104,10 +104,10 @@ namespace ONI_Together.Networking.Synchronization
 			if (!FlowBufferFlips.Observe(holderId, spawned > 0 ? 1 : -1, now))
 				return;
 			int chunk = EntityDigest.ChunkOf(Grid.PosToCell(go), Grid.WidthInCells);
-			UnresolvedChunkBackoffUntil[chunk] = now + FlowBufferFlipBackoffSeconds;
+			Flipping.Add(holderId, chunk, now);
 			ONI_Together.DebugTools.NetPerf.StorageFlipBackoffs++;
 			if (FlipBackoffLogLimiter.ShouldEmit(chunk, now, 30.0, out int suppressed))
-				DebugConsole.Log($"[StorageReconciler] {EntityDump.PrefabOf(go)}#{holderId} keeps flipping spawn/remove: chunk {chunk} backs off {FlowBufferFlipBackoffSeconds:F0}s{DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(suppressed)}");
+				DebugConsole.Log($"[StorageReconciler] {EntityDump.PrefabOf(go)}#{holderId} keeps flipping spawn/remove: left alone for {FlippingHolders.HolderSeconds:F0}s, chunk {chunk} asks every {FlippingHolders.ChunkRequestSeconds:F0}s{DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(suppressed)}");
 		}
 		private static readonly Dictionary<(int Chunk, int HolderNetId), double> LastBackoffWarnAt = new Dictionary<(int, int), double>();
 		private static readonly DiagnosticLogRateLimiter<ulong> HostResyncLogLimiter = new DiagnosticLogRateLimiter<ulong>(64);
@@ -121,9 +121,7 @@ namespace ONI_Together.Networking.Synchronization
 
 		internal static int CountActiveBackoffs(double nowSeconds)
 		{
-			if (UnresolvedChunkBackoffUntil.Count == 0)
-				return 0;
-			int active = 0;
+			int active = Flipping.ActiveChunks(nowSeconds);
 			foreach (var kv in UnresolvedChunkBackoffUntil)
 			{
 				if (kv.Value > nowSeconds)
@@ -371,6 +369,7 @@ namespace ONI_Together.Networking.Synchronization
 				if (match)
 				{
 					UnresolvedChunkFails.Remove(chunk);
+					Flipping.Settled(chunk);
 					if (UnresolvedChunkBackoffUntil.Remove(chunk))
 						DebugConsole.Log($"[StorageReconciler] Chunk {chunk} recovered from backoff (activeBackoffs={UnresolvedChunkBackoffUntil.Count}).");
 				}
@@ -386,6 +385,8 @@ namespace ONI_Together.Networking.Synchronization
 						if (BackoffExpireLogLimiter.ShouldEmit(chunk, now, 60.0, out int suppressed))
 							DebugConsole.Log($"[StorageReconciler] Chunk {chunk} backoff expired, retrying resync (activeBackoffs={UnresolvedChunkBackoffUntil.Count}){DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(suppressed)}.");
 					}
+					if (!Flipping.MayRequest(chunk, now))
+						continue;
 				}
 				Planner.Observe(chunk, match);
 			}
@@ -455,9 +456,16 @@ namespace ONI_Together.Networking.Synchronization
 		{
 			if (Queue.Count == 0) return;
 			if (MultiplayerSession.IsHost || !Utils.IsInGame()) { Queue.Clear(); return; }
+			double now = MonotonicClock.Seconds;
 			while (Queue.Count > 0)
 			{
 				var pending = Queue.Peek();
+				if (Flipping.Skips(pending.Entry.HolderNetId, now))
+				{
+					Queue.Dequeue();
+					CompleteBatchEntry(pending.Batch);
+					continue;
+				}
 				if (!TryResolve(pending.Entry.HolderNetId, pending.Entry.Index, out var storage))
 				{
 					Queue.Dequeue();
@@ -727,8 +735,9 @@ namespace ONI_Together.Networking.Synchronization
 		internal static GameObject CreateFromStorePacket(Storage storage, int netId, int prefabHash, bool isElement, float mass, float temperature, byte diseaseIdx, int diseaseCount)
 		{
 			if (storage == null || MultiplayerSession.IsHost) return null;
-			// A removal queued before this store (same ordered channel) was for an older object with this deterministic
-			// NetId (the previous gas chunk of a pump, the previous pile in the cell); it used to keep the new one out.
+			// A removal queued before this store was for an older object with this deterministic NetId (the previous gas chunk of
+			// a pump, the previous pile in the cell); it used to keep the new one out. (The removal of the item this store is
+			// about comes after it: the host sends both on one lane, RemovalBroadcastRules.OnEventLane.)
 			if (netId != 0)
 				GroundItemPickedUpPacket.SupersedePending(netId);
 			var entry = new StorageChunkStatePacket.ItemEntry
@@ -781,6 +790,7 @@ namespace ONI_Together.Networking.Synchronization
 			UnresolvedChunkFails.Clear();
 			UnresolvedChunkBackoffUntil.Clear();
 			FlowBufferFlips.Clear();
+			Flipping.Clear();
 			Dead.Clear();
 			All.RemoveWhere(s => s == null || s.IsNullOrDestroyed());
 		}
@@ -792,6 +802,7 @@ namespace ONI_Together.Networking.Synchronization
 			UnresolvedChunkFails.Clear();
 			UnresolvedChunkBackoffUntil.Clear();
 			FlowBufferFlips.Clear();
+			Flipping.Clear();
 			LastBackoffWarnAt.Clear();
 			HostResyncLogLimiter.Clear();
 			BackoffExpireLogLimiter.Clear();

@@ -84,9 +84,9 @@ namespace ONI_Together.Networking.Packets.World
 	/// that arrives later (DeferredDrops holds a drop up to 3 s while its cell is still solid here) consumes the
 	/// entry instead of creating the item. Play test 2026-11-30: 150+ such removals per session, almost all for
 	/// items the host never broadcast (spawned straight into a storage, e.g. the split a duplicant takes from a
-	/// stack: PickupableOnSpawnPatch skips items with a storage), so their spawn never comes. Reliable packets
-	/// share one ordered channel, so a pickup cannot overtake the spawn it follows. Entries now expire after
-	/// 60 s instead of staying for the whole session, and one summary per minute replaces the per-item warning.
+	/// stack: PickupableOnSpawnPatch skips items with a storage), so their spawn never comes. The removal of a loose
+	/// item is sent on the lane of its spawn (RemovalBroadcastRules.OnEventLane), so it cannot overtake it. Entries now
+	/// expire after 60 s instead of staying for the whole session, and one summary per minute replaces the per-item warning.
 	/// </summary>
 	internal sealed class PendingRemovals
 	{

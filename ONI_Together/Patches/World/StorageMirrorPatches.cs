@@ -38,6 +38,7 @@ namespace ONI_Together.Patches.World
 			var itemIdentity = itemGo.GetExistingNetIdentity();
 			if (itemIdentity == null || itemIdentity.NetId == 0) return;
 
+			itemIdentity.StoreSentAt = Shared.Time.MonotonicClock.Seconds;
 			PacketSender.SendToAllClients(new StorageItemPacket
 			{
 				NetId = itemIdentity.NetId,

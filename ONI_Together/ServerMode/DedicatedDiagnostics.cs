@@ -116,6 +116,7 @@ namespace ONI_Together.ServerMode
                 memMb = proc.WorkingSet64 / (1024 * 1024);
             }
             catch { }
+            long privateMb = DedicatedMemory.PrivateMB();
 
             // Players (name, RTT ms, viewed world)
             var players = new List<DedicatedHealthPlayerSample>();
@@ -231,6 +232,7 @@ namespace ONI_Together.ServerMode
                 FrameMaxMs = frameSnap.MaxMs,
                 Sim200msMs = DedicatedServerBootstrap.Sim200msMs,
                 MemMB = memMb,
+                PrivateMB = privateMb,
                 GcHeapMB = gcHeapMb,
                 Players = players,
                 ActiveWorlds = activeWorlds,

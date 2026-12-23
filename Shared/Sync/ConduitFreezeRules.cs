@@ -24,6 +24,29 @@ namespace Shared.Sync
         FineOnly = 2,
     }
 
+    /// <summary>How one pipe cell goes out to a client on a scan.</summary>
+    public enum ConduitCellSend : byte
+    {
+        No = 0,
+        Unreliable = 1,
+        Reliable = 2,
+    }
+
+    /// <summary>
+    /// Pipes of a planet that is paused on its own. Nothing moves there, but a frozen client still shows what it last saw,
+    /// which for pipes it had not looked at can be very old: every cell goes out once when it comes into view (or changes).
+    /// Nothing repeats it later, so it has to arrive.
+    /// </summary>
+    public static class ConduitPausedCellRules
+    {
+        public static ConduitCellSend Decide(bool paused, bool changedVsShadow, bool force)
+        {
+            if (paused)
+                return changedVsShadow ? ConduitCellSend.Reliable : ConduitCellSend.No;
+            return changedVsShadow || force ? ConduitCellSend.Unreliable : ConduitCellSend.No;
+        }
+    }
+
     /// <summary>
     /// Slice 3b (2026-12-18): gas and liquid pipes are frozen on clients. ConduitFlow.Sim200ms no longer moves contents
     /// there; it only advances elapsedTime (and runs the conduit updaters, with pipe writes turned into dry runs), while

@@ -528,7 +528,14 @@ function Write-DedicatedServerJson {
                 $cfg[$prop.Name] = $prop.Value
             }
         } catch {
-            Write-Warning "现有 dedicated_server.json 无法解析，将重新生成：$cfgPath"
+            $badPath = "$cfgPath.bad-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+            try {
+                Move-Item -LiteralPath $cfgPath -Destination $badPath -Force
+                Write-Warning "现有 dedicated_server.json 无法解析，已保留为 $badPath 并重新生成：$cfgPath"
+            } catch {
+                Write-Warning "现有 dedicated_server.json 无法解析，保留失败（$($_.Exception.Message)），已中止覆盖：$cfgPath"
+                throw
+            }
         }
     }
 
@@ -722,7 +729,7 @@ function Invoke-DedicatedSetup {
     New-Item -ItemType Directory -Path $resolvedServer -Force | Out-Null
 
     Write-Host "=== ONI Together 专用服务器部署 (Protocol $ProtocolVersion) ===" -ForegroundColor Cyan
-    Write-Host "  Mod ID     : $ModStaticId（首次运行会自动从旧版 mods/config/ONI_Together/ 迁移 player_key.txt）"
+    Write-Host "  Mod ID     : $ModStaticId（设置与 player_key.txt 保持在 mods/config/ONI_Together/，无需迁移）"
     Write-Host "  游戏目录   : $resolvedGame"
     Write-Host "  服务器目录 : $resolvedServer"
     Write-Host "  游戏端口   : UDP $Port / TCP $($Port + 1)"

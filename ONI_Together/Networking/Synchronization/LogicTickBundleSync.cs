@@ -494,6 +494,9 @@ namespace ONI_Together.Networking.Synchronization
             }
         }
 
+        // Per network of the replayed tick: it still carries the paused-rebuild mark and sends even when its value did not change.
+        private static bool[] _replayForce = new bool[64];
+
         /// <summary>One replayed tick: the networks run once (unfiltered: the host scanned only running worlds).</summary>
         private static void PropagateReplay(uint tick, bool record)
         {
@@ -501,10 +504,22 @@ namespace ONI_Together.Networking.Synchronization
             Replaying = true;
             try
             {
+                if (networks.Count > _replayForce.Length)
+                    _replayForce = new bool[System.Math.Max(networks.Count, _replayForce.Length * 2)];
                 for (int i = 0; i < networks.Count; i++)
-                    if (networks[i] is LogicCircuitNetwork network) network.UpdateLogicValue();
+                {
+                    bool force = false;
+                    if (networks[i] is LogicCircuitNetwork network)
+                    {
+                        // Read the mark before UpdateLogicValue overwrites it (WorldTimelineSimPatches, PropagateSignals prefix).
+                        force = LogicPropagationRules.ShouldForceSend(false, network.previousValue,
+                            LogicCircuitNetwork.UNINITIALIZED_LOGIC_STATE);
+                        network.UpdateLogicValue();
+                    }
+                    if (i < _replayForce.Length) _replayForce[i] = force;
+                }
                 for (int i = 0; i < networks.Count; i++)
-                    if (networks[i] is LogicCircuitNetwork network) network.SendLogicEvents(false, network.id);
+                    if (networks[i] is LogicCircuitNetwork network) network.SendLogicEvents(i < _replayForce.Length && _replayForce[i], network.id);
                 ClientTicksPropagated++;
             }
             catch (Exception ex)
@@ -609,12 +624,17 @@ namespace ONI_Together.Networking.Synchronization
         internal static void OnWorldLiveSwapped(int worldId, WorldRect rect, bool isHost)
         {
             LiveSwapsSeen++;
-            if (isHost) return;
             try
             {
                 int width = Grid.WidthInCells;
                 if (width <= 0) return;
                 Predicate<int> inWorld = cell => rect.ContainsCell(cell, width);
+                if (isHost)
+                {
+                    int senders = Collector.ForgetCells(inWorld);
+                    DebugConsole.Log($"[LogicTickBundle] live swap w{worldId}: dropped {senders} replaced senders from the table");
+                    return;
+                }
                 int values = Replayer.ForgetCells(inWorld);
                 int doors = DoorOrder.ForgetCells(inWorld);
                 LiveSwapValuesForgotten += values;

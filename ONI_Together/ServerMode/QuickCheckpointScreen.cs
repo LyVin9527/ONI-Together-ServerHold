@@ -505,7 +505,10 @@ namespace ONI_Together.ServerMode
 			_spec = dialog;
 			_dialog = dialog.Build();
 			if (_dialog.TryGetComponent(out KScreen screen))
+			{
+				screen.ConsumeMouseScroll = true; // the wheel scrolls the list, not the camera behind it
 				screen.Activate();
+			}
 		}
 
 		/// <summary>Client: asks the host for a manual checkpoint through the chat command channel (<c>/checkpoint</c>).</summary>

@@ -134,6 +134,7 @@ namespace Shared.SharedUniverse
             bool isHomeWorld,
             bool isModuleInterior,
             bool hasCrossWorldConflicts,
+            bool hasRocketOnWorld,
             bool liveSwapEnabled,
             bool hasActiveReloadOrSwap,
             out string fallbackReason)
@@ -164,7 +165,55 @@ namespace Shared.SharedUniverse
                 fallbackReason = "cross-world-conflict";
                 return false;
             }
+            if (hasRocketOnWorld)
+            {
+                // Its modules cannot be respawned one by one: only a full load links them to their craft and interior again.
+                fallbackReason = "rocket-on-world";
+                return false;
+            }
             return true;
+        }
+
+        /// <summary>
+        /// The teardown picks the planet's objects among the live ones, the payload was made from the save's records. Both must
+        /// claim the same number of every prefab: what only the teardown claims is destroyed and never comes back, what only
+        /// the save claims stays standing and is doubled. Empty when they agree, else the differing prefabs.
+        /// </summary>
+        public static string DescribeOwnershipMismatch(IReadOnlyDictionary<string, int>? live, IReadOnlyDictionary<string, int>? saved)
+        {
+            const int maxListed = 8;
+            var differing = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            if (live != null)
+            {
+                foreach (var kv in live)
+                {
+                    int records = 0;
+                    saved?.TryGetValue(kv.Key, out records);
+                    if (records != kv.Value)
+                        differing[kv.Key] = $"{kv.Key} live={kv.Value} save={records}";
+                }
+            }
+            if (saved != null)
+            {
+                foreach (var kv in saved)
+                {
+                    if (kv.Value != 0 && (live == null || !live.ContainsKey(kv.Key)))
+                        differing[kv.Key] = $"{kv.Key} live=0 save={kv.Value}";
+                }
+            }
+            if (differing.Count == 0)
+                return string.Empty;
+            var listed = new List<string>(maxListed + 1);
+            foreach (string text in differing.Values)
+            {
+                if (listed.Count == maxListed)
+                {
+                    listed.Add($"and {differing.Count - maxListed} more");
+                    break;
+                }
+                listed.Add(text);
+            }
+            return string.Join(", ", listed);
         }
 
         /// <summary>
@@ -203,8 +252,9 @@ namespace Shared.SharedUniverse
         }
 
         /// <summary>
-        /// Plans fresh, collision-free KPrefabID.InstanceIDs for already-live client entities (e.g. TargetLocator or
-        /// post-join W_other spawns) whose IDs overlap an incoming LiveWorldSwapPayload. Relocating the live client
+        /// Plans fresh, collision-free KPrefabID.InstanceIDs for already-live entities whose IDs overlap an incoming
+        /// LiveWorldSwapPayload: on a client its local ones (e.g. TargetLocator or post-join W_other spawns), on the host
+        /// objects that got an id of the checkpoint's timeline again after a full rollback. Relocating the live
         /// entities (whose in-memory Ref&lt;T&gt; objects already cache direct references) instead of mutating the
         /// serialized payload keeps every opaque serialized Ref&lt;T&gt; (Geyser, StateMachine, Studyable, etc.) in the
         /// historical world 100% intact.
@@ -248,6 +298,59 @@ namespace Shared.SharedUniverse
                     plan[oldId] = nextUniqueId++;
             }
             return plan;
+        }
+
+        /// <summary>Applies an id plan to a list keyed by bare ids (a door's permissions). Returns the old ids that were there.</summary>
+        public static List<int> RemapKeys<TValue>(IList<KeyValuePair<int, TValue>>? entries, IReadOnlyDictionary<int, int> plan)
+        {
+            var replaced = new List<int>();
+            for (int i = 0; entries != null && i < entries.Count; i++)
+            {
+                if (!plan.TryGetValue(entries[i].Key, out int freshId))
+                    continue;
+                replaced.Add(entries[i].Key);
+                entries[i] = new KeyValuePair<int, TValue>(freshId, entries[i].Value);
+            }
+            return replaced;
+        }
+
+        /// <summary>
+        /// Too many errors while the restored objects spawned to trust the planet: at least 50, and one per ten objects.
+        /// Single objects that fail (another mod's building, say) are reported but do not undo a rollback.
+        /// </summary>
+        public static bool SpawnFailed(int spawnedObjects, int errors)
+            => errors >= 50 && errors * 10L >= spawnedObjects;
+
+        /// <summary>
+        /// The schedule a restored duplicant goes back to: the one at its place in the checkpoint when the name there still
+        /// matches; else one of that name, the home owner's first, then a shared one, then anybody's (the default names
+        /// repeat); else the one at that place. -1: none.
+        /// </summary>
+        public static int PickSchedule(int index, string? name, string? homeOwner, IReadOnlyList<string?> names, IReadOnlyList<string?>? owners)
+        {
+            bool named = !string.IsNullOrEmpty(name);
+            bool validIndex = index >= 0 && index < names.Count;
+            if (validIndex && (!named || string.Equals(names[index], name, StringComparison.Ordinal)))
+                return index;
+            if (named)
+            {
+                int shared = -1, any = -1;
+                for (int i = 0; i < names.Count; i++)
+                {
+                    if (!string.Equals(names[i], name, StringComparison.Ordinal))
+                        continue;
+                    string? owner = owners != null && i < owners.Count ? owners[i] : null;
+                    if (!string.IsNullOrEmpty(owner) && string.Equals(owner, homeOwner, StringComparison.Ordinal))
+                        return i;
+                    if (string.IsNullOrEmpty(owner) && shared < 0)
+                        shared = i;
+                    if (any < 0)
+                        any = i;
+                }
+                if (shared >= 0 || any >= 0)
+                    return shared >= 0 ? shared : any;
+            }
+            return validIndex ? index : -1;
         }
     }
 

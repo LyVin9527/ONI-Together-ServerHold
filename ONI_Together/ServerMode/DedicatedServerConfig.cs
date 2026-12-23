@@ -7,6 +7,7 @@ using ONI_Together.DebugTools;
 using ONI_Together.Misc;
 using ONI_Together.Networking;
 using ONI_Together.Networking.OxySync.Components;
+using Shared.Helpers;
 using Shared.ServerMode;
 
 namespace ONI_Together.ServerMode
@@ -38,6 +39,14 @@ namespace ONI_Together.ServerMode
         }
 
         public static string ConfigFilePath => _loadedPath;
+
+        /// <summary>
+        /// Why the settings file could not be used (with line and position); empty when it could, or there is none. The defaults
+        /// are in force then: another port, no password, any save. A dedicated server does not start with them.
+        /// </summary>
+        public static string LoadProblem { get; private set; } = string.Empty;
+
+        private static bool _earlyLoadFailed;
 
         /// <summary>
         /// True when dedicated server mode was requested via engine bridge, CLI flag, or environment variable
@@ -190,27 +199,28 @@ namespace ONI_Together.ServerMode
                 if (_loaded && string.Equals(_loadedPath, path, StringComparison.OrdinalIgnoreCase))
                     return _current;
 
+                // The server starts with this file or not at all, so at the start it has more patience with another program.
+                int pauseMs = _loadedPath.Length == 0 && IsDedicatedProcess ? 1000 : 100;
                 _loadedPath = path;
+                LoadProblem = string.Empty;
                 if (File.Exists(path))
                 {
-                    try
+                    var state = SettingsFile.Read<DedicatedServerConfigData>(() => File.ReadAllText(path, Utf8NoBom),
+                        text => JsonConvert.DeserializeObject<DedicatedServerConfigData>(text),
+                        out var parsed, out string problem, () => System.Threading.Thread.Sleep(pauseMs));
+                    _current = parsed ?? new DedicatedServerConfigData();
+                    _current.Normalize();
+                    _loaded = true;
+                    if (state == SettingsFileState.Loaded)
                     {
-                        string json = File.ReadAllText(path, Utf8NoBom);
-                        var parsed = JsonConvert.DeserializeObject<DedicatedServerConfigData>(json);
-                        _current = parsed ?? new DedicatedServerConfigData();
-                        _current.Normalize();
-                        _loaded = true;
                         DebugConsole.Log($"[DedicatedConfig] Loaded '{path}' (port={_current.Port}, maxPlayers={_current.MaxPlayers}, fps={_current.IdleFrameRate}/{_current.ActiveFrameRate}, hotJoin={_current.HotJoinEnabled}, speedPolicy={_current.SpeedPolicy}).");
-                        return _current;
                     }
-                    catch (Exception ex)
+                    else if (state != SettingsFileState.Missing)
                     {
-                        DebugConsole.LogWarning($"[DedicatedConfig] Failed to parse '{path}', using defaults: {ex.Message}");
-                        _current = new DedicatedServerConfigData();
-                        _current.Normalize();
-                        _loaded = true;
-                        return _current;
+                        LoadProblem = $"'{path}': {problem}";
+                        DebugConsole.LogWarning($"[DedicatedConfig] The settings file cannot be used, defaults instead. {LoadProblem}");
                     }
+                    return _current;
                 }
 
                 _current = new DedicatedServerConfigData();
@@ -345,7 +355,7 @@ namespace ONI_Together.ServerMode
 
         private static void TryLoadExistingOnlyEarly()
         {
-            if (_loaded)
+            if (_loaded || _earlyLoadFailed)
                 return;
 
             lock (SyncLock)
@@ -380,16 +390,19 @@ namespace ONI_Together.ServerMode
                 if (candidate == null)
                     return;
 
-                try
+                string found = candidate;
+                SettingsFile.Read<DedicatedServerConfigData>(() => File.ReadAllText(found, Utf8NoBom),
+                    text => JsonConvert.DeserializeObject<DedicatedServerConfigData>(text), out var parsed, out string problem);
+                if (parsed == null) // an empty file too: taken for the defaults here, nobody would look at it again
                 {
-                    string json = File.ReadAllText(candidate, Utf8NoBom);
-                    var parsed = JsonConvert.DeserializeObject<DedicatedServerConfigData>(json);
-                    _current = parsed ?? new DedicatedServerConfigData();
-                    _current.Normalize();
-                    _loadedPath = candidate;
-                    _loaded = true;
+                    _earlyLoadFailed = true; // before it is logged; LoadOrCreate looks again and says what follows from it
+                    DebugConsole.LogWarning($"[DedicatedConfig] '{found}' could not be read early: {problem}");
+                    return;
                 }
-                catch { }
+                _current = parsed;
+                _current.Normalize();
+                _loadedPath = found;
+                _loaded = true;
             }
         }
 
@@ -412,6 +425,12 @@ namespace ONI_Together.ServerMode
                 _current.Normalize();
                 if (string.IsNullOrWhiteSpace(_loadedPath))
                     return;
+                if (LoadProblem.Length > 0)
+                {
+                    // Nobody may lose their settings to a wrong comma: the file is kept before the defaults replace it.
+                    DebugConsole.LogWarning($"[DedicatedConfig] The settings file that could not be used was kept as '{SettingsFile.SetAside(_loadedPath, System.DateTime.Now)}'.");
+                    LoadProblem = string.Empty;
+                }
                 string json = JsonConvert.SerializeObject(_current, Formatting.Indented);
                 WriteAllTextAtomic(_loadedPath, json + "\n");
             }

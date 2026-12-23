@@ -3,7 +3,10 @@ using ONI_Together.DebugTools;
 using ONI_Together.Networking.Overlay;
 using ONI_Together.Networking.Packets.Architecture;
 using Shared.Profiling;
+using Shared.ServerMode;
+using Shared.Time;
 using System;
+using System.Collections.Generic;
 
 namespace ONI_Together.Networking.Transport.Lan
 {
@@ -54,7 +57,7 @@ namespace ONI_Together.Networking.Transport.Lan
             DeliveryMethod deliveryMethod = (sendType & PacketSendMode.Reliable) != 0 && (sendType & PacketSendMode.NoDelay) == 0
                 ? DeliveryMethod.ReliableOrdered
                 : DeliveryMethod.Unreliable;
-            byte channel = ResolveChannel(sendType, null);
+            byte channel = ResolveChannel(peer, sendType, null);
             try
             {
                 peer.Send(bytes, channel, deliveryMethod);
@@ -76,7 +79,7 @@ namespace ONI_Together.Networking.Transport.Lan
                 return false;
 
             DeliveryMethod deliveryMethod = ConvertSendType(sendType, packet);
-            byte channel = ResolveChannel(sendType, packet);
+            byte channel = ResolveChannel(peer, sendType, packet);
 
             try
             {
@@ -111,15 +114,41 @@ namespace ONI_Together.Networking.Transport.Lan
         private const byte BulkTransferChannel = 2;
         private const byte EventChannel = 3;
 
-        private static byte ResolveChannel(PacketSendMode sendType, IPacket packet)
+        private static byte ResolveChannel(NetPeer peer, PacketSendMode sendType, IPacket packet)
         {
             if ((sendType & PacketSendMode.BulkTransfer) != 0)
                 return BulkTransferChannel;
             if (IsPriority(sendType, packet))
                 return PriorityChannel;
             if ((sendType & PacketSendMode.EventLane) != 0 || packet is IEventLanePacket)
-                return EventChannel;
+                return IsBehindReplay(peer) ? DefaultChannel : EventChannel;
             return DefaultChannel;
+        }
+
+        // Clients whose join replay is still under way on the default lane.
+        private static readonly Dictionary<NetPeer, ReplayLaneHold> _behindReplay = new Dictionary<NetPeer, ReplayLaneHold>();
+
+        /// <summary>HOST, right after a join replay was sent: events queue behind it (<see cref="ReplayLaneHold"/>).</summary>
+        internal static void KeepEventsBehindReplay(object conn)
+        {
+            if (conn is not NetPeer peer)
+                return;
+            foreach (var old in new List<NetPeer>(_behindReplay.Keys))
+            {
+                if (old.ConnectionState != ConnectionState.Connected)
+                    _behindReplay.Remove(old);
+            }
+            _behindReplay[peer] = new ReplayLaneHold();
+        }
+
+        private static bool IsBehindReplay(NetPeer peer)
+        {
+            if (_behindReplay.Count == 0 || !_behindReplay.TryGetValue(peer, out var hold))
+                return false;
+            if (hold.Holds(peer.GetPacketsCountInReliableQueue(DefaultChannel, true), MonotonicClock.Seconds))
+                return true;
+            _behindReplay.Remove(peer);
+            return false;
         }
 
         private static bool IsPriority(PacketSendMode sendType, IPacket packet)

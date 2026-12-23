@@ -20,7 +20,7 @@ internal static class Protocol28WorldTimelineTests
         ("P28: SingleWorldSaveSplicer replaces target world entities & pairs MinionAssignablesProxy", KsavSpliceReplacesTargetEntitiesAndPairsProxy),
         ("P28: SingleWorldSaveSplicer blocks cross-world duplicant migration (clone & loss)", CrossWorldDuplicantMigrationBlocked),
         ("P28: SingleWorldSaveSplicer blocks cross-world rocket docking change", CrossWorldRocketChangeBlocked),
-        ("P28: SingleWorldSaveSplicer deduplicates colliding KPrefabID InstanceIDs & remaps proxy", InstanceIdCollisionDeduplication),
+        ("P28: SingleWorldSaveSplicer refuses clashing building ids and renumbers clashing loose items", InstanceIdCollisionDeduplication),
         ("P28: SingleWorldSaveSplicer splices SolidConduitSerializer conveyor items by world cell", SolidConduitSerializerCellSplice),
         ("P28: Zlib compress/decompress + Adler32 round-trip", ZlibRoundTrip),
         ("P28: Save-While-Paused flush prevents 2x shift overshoot and syncs to client", SaveWhilePausedFlushAndClientSync),
@@ -30,7 +30,7 @@ internal static class Protocol28WorldTimelineTests
         ("P28: Starmap ClusterGridEntity & (0,0,0) singletons survive w0 rollback intact", StarmapEntitiesSurviveW0Rollback),
         ("P28: Docked rocket symmetric in T0 & T1 allows rollback; RoboPilotModule change blocks rollback", DockedRocketSymmetricAllowedAndRetrofitBlocked),
         ("P28: Two-pass SimCellOccupier & StickerBomb/UnderConstruction KSAV group ordering", TwoPassSimCellOccupierGroupOrdering),
-        ("P28: Inline Storage InstanceID deduplication, OutputMaxInstanceId & PodMail conflict guard", InlineStorageDedupAndPodMailConflict),
+        ("P28: Stored goods that are on another planet by now are left out & PodMail conflict guard", InlineStorageDedupAndPodMailConflict),
         ("P28: Strict MergeDirectories rejects mismatched schema bytes", StrictMergeDirectoriesRejectsSchemaDrift),
         ("P28: Chunked Adler-32 (>16KB) matches & ZlibDecompress rejects corrupted checksum", ChunkedAdler32AndCorruptChecksumRejected),
         ("P28: WorldTimelineBucketDispatch matches derived generic StateMachine buckets (invariance regression guard)", GenericStateMachineBucketDispatchMatchesDerivedTypes),
@@ -310,15 +310,29 @@ internal static class Protocol28WorldTimelineTests
             MakeEntity("Tile", 10f, 2f, 9001),
         });
 
-        var res = SingleWorldSaveSplicer.Splice(liveBytes, histBytes, new SingleWorldSpliceOptions { TargetWorld = w0 });
+        // Buildings are referred to by id in bytes nobody can rewrite: a new id would leave those pointing at the other planet.
+        var refused = SingleWorldSaveSplicer.Splice(liveBytes, histBytes, new SingleWorldSpliceOptions { TargetWorld = w0 });
+        AssertFalse(refused.Success);
+        AssertTrue(refused.Error.Contains("另一条时间线"), refused.Error);
+
+        // Nothing refers to a loose item: another one with the same id gets a new one.
+        SaveLoadRootRecord Loose(string tag, float x)
+        {
+            var item = MakeEntity(tag, x, 2f, 9001);
+            item.Components.Add(new SaveComponentBlob { TypeName = "Pickupable", RawBytes = new byte[4] });
+            return item;
+        }
+        var res = SingleWorldSaveSplicer.Splice(
+            BuildSyntheticSave(16, 8, 11, 22, entities: new[] { Loose("Dirt", 10f) }),
+            BuildSyntheticSave(16, 8, 10, 20, entities: new[] { Loose("SandStone", 2f) }),
+            new SingleWorldSpliceOptions { TargetWorld = w0 });
         AssertTrue(res.Success, res.Error);
         AssertEqual(1, res.DeduplicatedInstanceIds);
 
         var outDoc = SingleWorldSaveSplicer.Parse(res.OutputSaveBytes);
-        var tiles = outDoc.Ksav.Groups.Find(g => g.PrefabTag == "Tile")!.Records;
-        AssertEqual(2, tiles.Count);
-        tiles[0].TryReadKPrefabInstanceId(out int id0);
-        tiles[1].TryReadKPrefabInstanceId(out int id1);
+        outDoc.Ksav.Groups.Find(g => g.PrefabTag == "SandStone")!.Records[0].TryReadKPrefabInstanceId(out int id0);
+        outDoc.Ksav.Groups.Find(g => g.PrefabTag == "Dirt")!.Records[0].TryReadKPrefabInstanceId(out int id1);
+        AssertEqual(9001, id1);
         AssertTrue(id0 != id1, "InstanceIDs must be unique after deduplication");
     }
 
@@ -651,11 +665,16 @@ internal static class Protocol28WorldTimelineTests
         });
         AssertFalse(mailBlocked.Success);
 
-        // 2. Without mail conflict, inline stored item ID=9500 is deduplicated and OutputMaxInstanceId >= 100001!
+        // 2. The same stack (id and prefab) lies on World 1 now: it was carried there, so World 0's locker comes back without it.
         var res = SingleWorldSaveSplicer.Splice(liveBytes, histBytes, new SingleWorldSpliceOptions { TargetWorld = w0 });
         AssertTrue(res.Success, res.Error);
-        AssertEqual(1, res.DeduplicatedInstanceIds);
-        AssertTrue(res.OutputMaxInstanceId >= 100001);
+        AssertEqual(0, res.DeduplicatedInstanceIds);
+        AssertEqual(1, res.CrossedItems.LeftOut.Count);
+        AssertEqual("SandStone", res.CrossedItems.LeftOut[0]);
+        AssertTrue(res.OutputMaxInstanceId >= 100000);
+        var lockers = SingleWorldSaveSplicer.Parse(res.OutputSaveBytes).Ksav.Groups.Find(g => g.PrefabTag == "StorageLocker")!.Records;
+        AssertEqual(2, lockers.Count);
+        AssertEqual(1, lockers.Sum(l => BitConverter.ToInt32(l.FindComponent("Storage")!.RawBytes, 10)));
     }
 
     private static void StrictMergeDirectoriesRejectsSchemaDrift()
@@ -700,7 +719,7 @@ internal static class Protocol28WorldTimelineTests
 
     // ---- Synthetic .sav test builders ----
 
-    private static byte[] BuildSyntheticSave(int gridW, int gridH, int fillW0Elem, int fillW1Elem, SaveLoadRootRecord[] entities)
+    internal static byte[] BuildSyntheticSave(int gridW, int gridH, int fillW0Elem, int fillW1Elem, SaveLoadRootRecord[] entities)
     {
         int sw = gridW + 2;
         int sh = gridH + 2;
@@ -783,7 +802,7 @@ internal static class Protocol28WorldTimelineTests
         return BitConverter.ToInt32(sim.RawBytes, SimSaveSection.HeaderSize + simCell * 16);
     }
 
-    private static SaveLoadRootRecord MakeEntity(string tag, float x, float y, int id) => new SaveLoadRootRecord
+    internal static SaveLoadRootRecord MakeEntity(string tag, float x, float y, int id) => new SaveLoadRootRecord
     {
         PrefabTag = tag,
         PosX = x,
@@ -840,7 +859,7 @@ internal static class Protocol28WorldTimelineTests
         return r;
     }
 
-    private static SaveLoadRootRecord MakeEntityWithInlineStorage(string tag, float x, float y, int lockerId, int storedItemId)
+    internal static SaveLoadRootRecord MakeEntityWithInlineStorage(string tag, float x, float y, int lockerId, int storedItemId)
     {
         var r = MakeEntity(tag, x, y, lockerId);
         using var ms = new MemoryStream();
@@ -861,7 +880,7 @@ internal static class Protocol28WorldTimelineTests
         return r;
     }
 
-    private static SaveLoadRootRecord MakeRocketDoor(string tag, float x, float y, int id, int targetWorldId = 7)
+    internal static SaveLoadRootRecord MakeRocketDoor(string tag, float x, float y, int id, int targetWorldId = 7)
     {
         var r = MakeEntity(tag, x, y, id);
         r.Components.Add(new SaveComponentBlob { TypeName = "ClustercraftExteriorDoor", RawBytes = BitConverter.GetBytes(targetWorldId) });

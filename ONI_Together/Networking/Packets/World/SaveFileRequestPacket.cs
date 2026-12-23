@@ -37,8 +37,37 @@ namespace ONI_Together.Networking.Packets.World
 		private static JoinReplayManager.Session _activeSnapshotReplayTemplate;
 		private static readonly List<ulong> _coalescedRequesters = new List<ulong>();
 		private static readonly List<ulong> _pendingStandardPauseRequesters = new List<ulong>();
+		// Joiners whose save waits for the end of a live world rollback.
+		private static readonly HashSet<ulong> _waitingForSwap = new HashSet<ulong>();
 
 		public static bool IsSnapshotInProgress => _snapshotInProgress;
+
+		/// <summary>
+		/// A planet that is being rolled back in place is empty for a few frames and would be missing from a save taken now
+		/// (the joiner would not get the swap either): the save is taken when it is whole again.
+		/// </summary>
+		private static bool DeferDuringSwap(ulong requester, System.Action sendLater)
+		{
+			if (!LiveWorldSwapService.SavesBlocked)
+				return false;
+			if (_waitingForSwap.Add(requester))
+			{
+				DebugConsole.Log($"[SaveFileRequest] The save for {requester} waits for the end of a live world rollback.");
+				CoroutineRunner.RunOne(SendAfterSwap(requester, sendLater));
+			}
+			return true;
+		}
+
+		private static IEnumerator SendAfterSwap(ulong requester, System.Action send)
+		{
+			while (LiveWorldSwapService.SavesBlocked && MultiplayerSession.IsHostInSession && MultiplayerSession.ConnectedPlayers.ContainsKey(requester))
+				yield return null;
+			_waitingForSwap.Remove(requester);
+			if (MultiplayerSession.IsHostInSession && MultiplayerSession.ConnectedPlayers.ContainsKey(requester))
+				send();
+			else
+				DebugConsole.Log($"[SaveFileRequest] {requester} left before its save could be taken.");
+		}
 
 		/// <summary>Clears any in-flight snapshot batch state across session teardown / QuickSL reload.</summary>
 		public static void ResetOnSessionClear()
@@ -53,6 +82,7 @@ namespace ONI_Together.Networking.Packets.World
 			_activeSnapshotReplayTemplate = null;
 			_coalescedRequesters.Clear();
 			_pendingStandardPauseRequesters.Clear();
+			_waitingForSwap.Clear();
 		}
 
 		public void Serialize(BinaryWriter writer)
@@ -96,6 +126,9 @@ namespace ONI_Together.Networking.Packets.World
 				ReadyManager.SetPlayerReadyState(player, Networking.States.ClientReadyState.Loading);
 				NetworkConfig.TransportServer?.MarkClientLoading(requester, player.PlayerName);
 			}
+
+			if (DeferDuringSwap(requester, () => SendSaveFile(requester, forceStandardPause)))
+				return;
 
 			// Coalesce concurrent join requests arriving while an async snapshot capture/compression is already in flight.
 			if (_snapshotInProgress)
@@ -359,6 +392,10 @@ namespace ONI_Together.Networking.Packets.World
 				{
 					reusedPending = true;
 				}
+				else if (DeferDuringSwap(requester, () => SendSaveFileViaUdp(requester)))
+				{
+					return;
+				}
 				else
 				{
 					tcpServer?.CancelTransfer(requester);
@@ -450,6 +487,13 @@ namespace ONI_Together.Networking.Packets.World
             }
         }
 
+
+        /// <summary>
+        /// HOST: a client that did not ask can get a fresh world without stopping the others: hot join, and the TCP download it is
+        /// told about (it drops the chunks of a transfer it does not expect).
+        /// </summary>
+        internal static bool CanRefreshOneClient =>
+            MultiplayerSession.IsDedicatedServer && DedicatedServerConfig.Current.HotJoinEnabled && GetTcpTransferServer()?.Port > 0;
 
         private static TcpFileTransferServer GetTcpTransferServer()
         {

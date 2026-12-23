@@ -30,6 +30,7 @@ namespace ONI_Together.Patches.ToolPatches.Deconstruct
 			try
 			{
 				if (!__state || __instance == null || !__instance.IsMarkedForDeconstruction()) return;
+				if (ONI_Together.SharedUniverse.LiveWorldSwapGuard.IsTrackedSwapObject(__instance.gameObject)) return;
 				if (!MultiplayerSession.InActiveSession) return;
 				if (BuildingActionPacket.ProcessingIncoming) return;
 				if (ONI_Together.Patches.World.ReconstructablePatches.SuppressDeconstructBroadcast) return;

@@ -92,6 +92,7 @@ namespace ONI_Together.Networking.Transport.Lan
         private struct LoadingClientEntry
         {
             public ulong ClientId;
+            public string PlayerKey;
             public string PlayerName;
             public double MarkedAt;
         }
@@ -103,6 +104,7 @@ namespace ONI_Together.Networking.Transport.Lan
             string resolvedName = !string.IsNullOrEmpty(playerName)
                 ? playerName
                 : (MultiplayerSession.ConnectedPlayers.TryGetValue(clientId, out var p) ? p.PlayerName : $"Player {clientId}");
+            ONI_Together.SharedUniverse.PlayerIdentityService.TryGetPlayerKey(clientId, out string playerKey);
 
             double now = MonotonicClock.Seconds;
             for (int i = 0; i < _loadingClients.Count; i++)
@@ -113,6 +115,7 @@ namespace ONI_Together.Networking.Transport.Lan
                     _loadingClients[i] = new LoadingClientEntry
                     {
                         ClientId = clientId,
+                        PlayerKey = playerKey,
                         PlayerName = resolvedName,
                         MarkedAt = now
                     };
@@ -123,6 +126,7 @@ namespace ONI_Together.Networking.Transport.Lan
             _loadingClients.Add(new LoadingClientEntry
             {
                 ClientId = clientId,
+                PlayerKey = playerKey,
                 PlayerName = resolvedName,
                 MarkedAt = now
             });
@@ -186,6 +190,7 @@ namespace ONI_Together.Networking.Transport.Lan
                     var expired = _loadingClients[i];
                     DebugConsole.LogWarning($"[LiteNetLibServer] Timed out waiting for loading client '{expired.PlayerName}' to reconnect ({timeoutSeconds:F0}s).");
                     JoinReplayManager.MarkFallbackRequired(expired.ClientId, null, expired.PlayerName, "loading-timeout");
+                    ReturningPlayers.TimedOut(expired.PlayerKey, expired.PlayerName);
                     _loadingClients.RemoveAt(i);
                     removedAny = true;
                 }
@@ -234,6 +239,17 @@ namespace ONI_Together.Networking.Transport.Lan
                 return true;
             }
             depth = 0;
+            return false;
+        }
+
+        public override bool TryGetSilenceSeconds(ulong clientId, out double seconds)
+        {
+            if (_peersByClientId.TryGetValue(clientId, out var peer) && peer != null && peer.ConnectionState == ConnectionState.Connected)
+            {
+                seconds = peer.TimeSinceLastPacket / 1000.0;
+                return true;
+            }
+            seconds = 0.0;
             return false;
         }
 

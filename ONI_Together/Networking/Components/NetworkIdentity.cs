@@ -37,6 +37,10 @@ namespace ONI_Together.Networking.Components
 		[SkipSaveFileSerialization]
 		public bool RemovalBroadcastSent = false;
 
+		/// <summary>Host-only runtime stamp (MonotonicClock): when the clients were last told that this item is in a storage.</summary>
+		[SkipSaveFileSerialization]
+		public double StoreSentAt = double.NegativeInfinity;
+
 		public override void OnSpawn()
 		{
 			using var _ = Profiler.Scope();

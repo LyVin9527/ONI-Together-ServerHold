@@ -40,7 +40,7 @@ namespace ONI_Together.ServerMode
             TryPatchSkipVoid(harmony, "Rendering.BlockTileRenderer", "LateUpdate", Type.EmptyTypes);
             TryPatchSkipVoid(harmony, "ConduitFlowVisualizer", "Render", new[] { typeof(float), typeof(int), typeof(float), typeof(bool) });
             TryPatchSkipVoid(harmony, "OverlayScreen", "LateUpdate", Type.EmptyTypes);
-            TryPatchSkipVoid(harmony, "NameDisplayScreen", "LateUpdate", Type.EmptyTypes);
+            TryPatchNameDisplays(harmony);
 
             // U60 SelectTool inherits LateUpdate from InterfaceTool; patch InterfaceTool.LateUpdate and filter to SelectTool.
             TryPatchSelectToolLateUpdate(harmony);
@@ -109,6 +109,43 @@ namespace ONI_Together.ServerMode
             {
                 DebugConsole.LogWarning($"[DedicatedHeadless] Optional patch {typeName}.{methodName} skipped: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Almost all of NameDisplayScreen.LateUpdate is drawing, but it is also the only place that lets go of the name plates
+        /// of what died or was destroyed: skipped altogether, a server that stays up piles them up (188: 15,000 UI objects in
+        /// under four hours).
+        /// </summary>
+        private static void TryPatchNameDisplays(Harmony harmony)
+        {
+            try
+            {
+                MethodInfo? method = AccessTools.DeclaredMethod(typeof(NameDisplayScreen), "LateUpdate", Type.EmptyTypes);
+                if (method == null)
+                    return;
+                harmony.Patch(method, prefix: new HarmonyMethod(typeof(DedicatedHeadlessPatches), nameof(NameDisplay_LateUpdate_Prefix)));
+                _installedPatchCount++;
+            }
+            catch (Exception ex)
+            {
+                DebugConsole.LogWarning($"[DedicatedHeadless] NameDisplayScreen.LateUpdate patch skipped: {ex.Message}");
+            }
+        }
+
+        private const float NamePlateCleanupSeconds = 5f;
+        private static float _namePlatesCleanedAt = -NamePlateCleanupSeconds;
+
+        private static bool NameDisplay_LateUpdate_Prefix(NameDisplayScreen __instance)
+        {
+            if (!ShouldSkipVisuals())
+                return true;
+            float now = UnityEngine.Time.unscaledTime;
+            if (now - _namePlatesCleanedAt >= NamePlateCleanupSeconds)
+            {
+                _namePlatesCleanedAt = now;
+                __instance.RemoveDestroyedEntries();
+            }
+            return false;
         }
 
         private static void TryPatchSelectToolLateUpdate(Harmony harmony)

@@ -143,6 +143,7 @@ namespace ONI_Together.SharedUniverse
 			DropAt(from.Transit, items, ArrivalPosition(target));
 			state.Model.Remove(shipment.Id);
 			state.Delivered++;
+			PodMailLedgerState.Record(shipment, target.WorldId, items.Count, mass);
 			DebugConsole.Log(string.Format(CultureInfo.InvariantCulture, "[PodMail] Shipment #{0} w{1} -> w{2} arrived{3} ({4}): {5} of {6} items, {7:0.###} kg at cell {8}",
 				shipment.Id, shipment.FromWorld, target.WorldId, target.WorldId != shipment.ToWorld ? " back at the sender" : string.Empty, why,
 				items.Count, shipment.ItemIds.Count, mass, Grid.PosToCell(target.gameObject)));

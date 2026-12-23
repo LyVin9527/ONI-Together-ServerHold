@@ -96,7 +96,7 @@ For full hosting, port-forwarding, Tailscale/ZeroTier, backup, and troubleshooti
 - **Clean public repository**: [LyVin9527/ONI-Together-ServerHold](https://github.com/LyVin9527/ONI-Together-ServerHold) (default branch `main`, single clean zero-history source-only commit; prior development repo set private, no compiled binaries or `oni-moono` redistributed).
 - Branch: `main` (based on upstream `v0.8.1` / `450822e0`), independent **Option B** identity
 - Protocol: `ProtocolCompatibility.CurrentProtocolVersion = 39`
-- Mod metadata: `title: Oxygen Not Included Together (Server Hold)`, `staticID: ONI_Together_ServerHold`, `version: 0.8.1-alpha`, `minimumSupportedBuild: 764025`, `APIVersion: 2` (`AssemblyName` remains `ONI_Together.dll` for save/Harmony compatibility; upstream `3630759126` auto-update check is disabled, and legacy `mods/config/ONI_Together/player_key.txt` migrates automatically)
+- Mod metadata: `title: Oxygen Not Included Together (Server Hold)`, `staticID: ONI_Together_ServerHold`, `version: 0.8.1-alpha`, `minimumSupportedBuild: 764025`, `APIVersion: 2` (`AssemblyName` remains `ONI_Together.dll` for save/Harmony compatibility; upstream `3630759126` auto-update check is disabled; settings and the LAN identity key stay in `mods/config/ONI_Together/` (named after the assembly, not the `staticID`), nothing needs migrating)
 - Clean `<PathMap>` `ONI_Together.dll` SHA-256 (`8,379,904` B, 0 build-host paths, `.pdb` excluded): `521db1d4f7db4d5aeb98fc13a47f59c449c51fb7d8a87326b85c05aa64a37f89`
 - Steam Workshop prep & notes: [docs/release/STEAM_WORKSHOP.md](docs/release/STEAM_WORKSHOP.md)
 - Release notes: [docs/release/GITHUB_RELEASE_NOTES.md](docs/release/GITHUB_RELEASE_NOTES.md)

@@ -294,6 +294,22 @@ namespace Shared.Sync
         }
 
         /// <summary>
+        /// Host: drops the senders whose cell matches (a live world swap replaced them). Their values are from before the swap and
+        /// would go out with the keyframe of the next client that confirms it; the restored ones are sent as new when they run.
+        /// </summary>
+        public int ForgetCells(Predicate<int> cellMatches)
+        {
+            _expired.Clear();
+            foreach (var kv in _shadow)
+                if (cellMatches(kv.Value.Cell)) _expired.Add(kv.Key);
+            for (int i = 0; i < _expired.Count; i++)
+                _shadow.Remove(_expired[i]);
+            int removed = _expired.Count;
+            _expired.Clear();
+            return removed;
+        }
+
+        /// <summary>
         /// The whole table, one entry per cell ascending (the keyframe of a client that becomes ready): where two senders
         /// share a cell (a building being replaced) the one observed last wins, two observed in the same tick are ORed.
         /// </summary>

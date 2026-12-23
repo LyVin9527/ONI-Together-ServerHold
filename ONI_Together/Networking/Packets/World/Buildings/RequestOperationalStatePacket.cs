@@ -85,6 +85,29 @@ namespace ONI_Together.Networking.Packets.World.Buildings
 			}
 		}
 
+		internal static void SendWorldToPlayer(ulong playerId, Shared.SharedUniverse.WorldRect rect)
+		{
+			using var _ = Profiler.Scope();
+
+			if (!MultiplayerSession.IsHostInSession)
+				return;
+			if (!MultiplayerSession.ConnectedPlayers.TryGetValue(playerId, out var player) || player?.Connection == null)
+				return;
+			int width = Grid.WidthInCells;
+			if (width <= 0)
+				return;
+
+			// Once per client and rollback: the list the receivers keep, not a search through the scene.
+			foreach (var operational in ClientReceiver_Operational.All)
+			{
+				if (operational == null || !rect.ContainsCell(Grid.PosToCell(operational), width))
+					continue;
+				var state = new OperationalStatePacket(operational);
+				if (state.NetId != 0)
+					PacketSender.SendToConnection(player.Connection, state);
+			}
+		}
+
 		private void SendAllToRequester()
 		{
 			ulong peerId = ONI_Together.DebugTools.NetStats.CurrentRxPeer != 0 ? ONI_Together.DebugTools.NetStats.CurrentRxPeer : Requester;

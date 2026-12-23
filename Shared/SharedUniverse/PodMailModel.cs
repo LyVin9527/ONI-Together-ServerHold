@@ -41,6 +41,20 @@ namespace Shared.SharedUniverse
 
         public bool Remove(int id) => _shipments.RemoveAll(s => s.Id == id) > 0;
 
+        /// <summary>Objects got new instance ids (a live rollback of another planet): follow them. Returns how many changed.</summary>
+        public int RemapItems(IReadOnlyDictionary<int, int> newIds)
+        {
+            int changed = 0;
+            foreach (var s in _shipments)
+                for (int i = 0; i < s.ItemIds.Count; i++)
+                    if (newIds.TryGetValue(s.ItemIds[i], out int id))
+                    {
+                        s.ItemIds[i] = id;
+                        changed++;
+                    }
+            return changed;
+        }
+
         public IEnumerable<MailShipment> From(int world) => _shipments.Where(s => s.FromWorld == world);
 
         public IEnumerable<MailShipment> To(int world) => _shipments.Where(s => s.ToWorld == world);

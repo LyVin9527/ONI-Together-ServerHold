@@ -67,6 +67,11 @@ tests = tests.Concat(LogicTickLiveSwapTests.All).ToArray(); // own line: Slice 4
 tests = tests.Concat(MirrorWriteFilterTests.All).ToArray(); // own line: Slice 4a (native mirror write whitelist, callback handles)
 tests = tests.Concat(TempRadCodecAndDeltaTests.All).ToArray(); // own line: Slice 4b (thermal streams: codecs, thresholds, shadows, caps)
 tests = tests.Concat(RigCompareTests.All).ToArray(); // own line: Slice 4c (extreme-engineering rigs: host vs client compare rules)
+tests = tests.Concat(AuditBatch0Tests.All).ToArray(); // own line: audit 2026-12-22, batch 0 (saves, ownership, swap commands, damaged saves)
+tests = tests.Concat(AuditBatch1Tests.All).ToArray(); // own line: audit 2026-12-22, batch 1 (live rollback: goods, ids, references, clocks, ways out)
+tests = tests.Concat(AuditBatch2Tests.All).ToArray(); // own line: audit 2026-12-22, batch 2 (planets paused on their own)
+tests = tests.Concat(AuditBatch3Tests.All).ToArray(); // own line: audit 2026-12-22, batch 3 (building, settings, panels)
+tests = tests.Concat(AuditBatch4Tests.All).ToArray(); // own line: audit 2026-12-22, batch 4 (long uptime, performance, settings files)
 
 var failures = 0;
 foreach (var test in tests)

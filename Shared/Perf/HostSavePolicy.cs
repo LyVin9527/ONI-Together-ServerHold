@@ -32,6 +32,14 @@ namespace Shared.Perf
         public const string CheckpointFilePrefix = "cp_";
         public const string KleiAutoSaveFolder = "auto_save";
 
+        /// <summary>
+        /// A save written now would hold the whole colony: it is not being reloaded, hard-synced or snapshotted, and no planet
+        /// is being replaced in place (a live rollback leaves that planet empty for a few frames). The mod's save entry
+        /// points call SaveLoader.Save directly, so the game's own save blockers do not stop them.
+        /// </summary>
+        public static bool MaySaveNow(bool isReloading, bool hardSync, bool snapshot, bool swapping)
+            => !isReloading && !hardSync && !snapshot && !swapping;
+
         public static bool ShouldSkipAutoCheckpoint(double nowSeconds, double lastSaveEndSeconds, double minGapSeconds = MinGapSeconds)
         {
             double since = nowSeconds - lastSaveEndSeconds;

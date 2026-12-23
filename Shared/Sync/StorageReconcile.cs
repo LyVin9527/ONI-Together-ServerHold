@@ -238,6 +238,74 @@ namespace Shared.Sync
     }
 
     /// <summary>
+    /// Client: machines whose buffer fills and drains on both sides (pumps, vents, toilets, converters), so that correcting it
+    /// only goes back and forth. Such a machine is left alone for a while. Its chunk still asks the host, only less often: the
+    /// fridge next to it would otherwise wait with it for a missing meal.
+    /// </summary>
+    public sealed class FlippingHolders
+    {
+        public const double HolderSeconds = 120.0;
+        public const double ChunkRequestSeconds = 30.0;
+
+        private readonly Dictionary<int, double> _holderUntil = new Dictionary<int, double>();
+        private readonly Dictionary<int, (double Until, double NextRequest)> _chunks = new Dictionary<int, (double Until, double NextRequest)>();
+
+        public void Add(int holder, int chunk, double now)
+        {
+            _holderUntil[holder] = now + HolderSeconds;
+            double next = _chunks.TryGetValue(chunk, out var known) ? known.NextRequest : now + ChunkRequestSeconds;
+            _chunks[chunk] = (now + HolderSeconds, next);
+        }
+
+        /// <summary>Whether the host's list for this holder is passed over now.</summary>
+        public bool Skips(int holder, double now)
+        {
+            if (!_holderUntil.TryGetValue(holder, out double until))
+                return false;
+            if (now < until)
+                return true;
+            _holderUntil.Remove(holder);
+            return false;
+        }
+
+        /// <summary>Whether a mismatch of this chunk may ask the host now; asks count.</summary>
+        public bool MayRequest(int chunk, double now)
+        {
+            if (!_chunks.TryGetValue(chunk, out var slow))
+                return true;
+            if (now >= slow.Until)
+            {
+                _chunks.Remove(chunk);
+                return true;
+            }
+            if (now < slow.NextRequest)
+                return false;
+            _chunks[chunk] = (slow.Until, now + ChunkRequestSeconds);
+            return true;
+        }
+
+        /// <summary>The chunk is as the host has it.</summary>
+        public void Settled(int chunk) => _chunks.Remove(chunk);
+
+        public int ActiveChunks(double now)
+        {
+            int active = 0;
+            foreach (var slow in _chunks.Values)
+            {
+                if (now < slow.Until)
+                    active++;
+            }
+            return active;
+        }
+
+        public void Clear()
+        {
+            _holderUntil.Clear();
+            _chunks.Clear();
+        }
+    }
+
+    /// <summary>
     /// Throttle decision for AnimSyncCoordinator activity-change sends.
     /// Crucially, lastSentActivityKey must ONLY advance when a snapshot is actually transmitted;
     /// updating it while throttled swallows fast reversals (e.g. plant wilt1 -&gt; grow recovery within 2s).

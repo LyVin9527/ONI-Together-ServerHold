@@ -137,7 +137,9 @@ namespace ONI_Together.Patches.World
 			if (otherId != null && otherId.NetId != 0 && !otherId.RemovalBroadcastSent)
 			{
 				otherId.RemovalBroadcastSent = true;
-				PacketSender.SendToAllClients(new GroundItemPickedUpPacket { NetId = otherId.NetId });
+				PacketSender.SendToAllClients(new GroundItemPickedUpPacket { NetId = otherId.NetId },
+					Shared.Sync.RemovalBroadcastRules.OnEventLane(inStorage: false, Shared.Time.MonotonicClock.Seconds - otherId.StoreSentAt)
+						? PacketSendMode.ReliableEventLane : PacketSendMode.Reliable);
 			}
 		}
 

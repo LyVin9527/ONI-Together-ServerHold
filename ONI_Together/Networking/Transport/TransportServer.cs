@@ -61,5 +61,12 @@ namespace ONI_Together.Networking.Transport
             depth = 0;
             return false;
         }
+
+        /// <summary>How long nothing at all has come from this client (its acknowledgements count too); false when unknown.</summary>
+        public virtual bool TryGetSilenceSeconds(ulong clientId, out double seconds)
+        {
+            seconds = 0.0;
+            return false;
+        }
     }
 }

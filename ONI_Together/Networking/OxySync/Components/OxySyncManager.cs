@@ -673,36 +673,29 @@ namespace ONI_Together.Networking.OxySync.Components
 
         private int ProcessBehaviourTick(ISyncBehaviour behaviour, double now, long tickTimestamp, bool isTransform)
         {
-            int resolvedWorldId = -1;
-            bool worldFrozen = false;
-            if (WorldTimelineService.HasAnyPausedWorld)
+            double effectiveInterval = isTransform
+                ? ResolveTransformSyncInterval(behaviour, behaviour.GetMyWorldId())
+                : behaviour.SyncInterval;
+            bool due = SyncCadence.IsDue(now - behaviour.LastSyncTime, effectiveInterval, GameServer.TickInterval);
+            bool edited = !isTransform && behaviour.SyncVarDirtyBits != 0;
+            if (!due && !edited)
+                return 0;
+
+            // Asked last: it is the dearest question, and most behaviours are not due on most ticks.
+            if (WorldTimelineService.HasAnyPausedWorld && WorldTimelineService.IsGameObjectPaused(behaviour.GameObject))
             {
-                resolvedWorldId = WorldTimelineService.TryResolveGameObjectWorldId(behaviour.GameObject);
-                worldFrozen = resolvedWorldId >= 0 && WorldTimelineService.IsWorldPaused(resolvedWorldId);
-                if (worldFrozen)
+                // Skip periodic transform and wheel sync for entities on frozen planets,
+                // while ALWAYS flushing manualDirty != 0 non-transform edits (e.g. user side-screen changes).
+                if (!edited)
                 {
-                    // Skip periodic transform and wheel sync for entities on frozen planets,
-                    // while ALWAYS flushing manualDirty != 0 non-transform edits (e.g. user side-screen changes).
-                    if (isTransform || behaviour.SyncVarDirtyBits == 0)
-                        return 0;
+                    behaviour.LastSyncTime = now;
+                    return 0;
                 }
             }
-
-            double effectiveInterval;
-            if (isTransform)
+            else if (!due)
             {
-                if (resolvedWorldId < 0)
-                    resolvedWorldId = behaviour.GetMyWorldId();
-                effectiveInterval = ResolveTransformSyncInterval(behaviour, resolvedWorldId);
-            }
-            else
-            {
-                effectiveInterval = behaviour.SyncInterval;
-            }
-
-            bool forceManualFlush = worldFrozen && !isTransform && behaviour.SyncVarDirtyBits != 0;
-            if (!forceManualFlush && !SyncCadence.IsDue(now - behaviour.LastSyncTime, effectiveInterval, GameServer.TickInterval))
                 return 0;
+            }
 
             behaviour.LastSyncTime = now;
 

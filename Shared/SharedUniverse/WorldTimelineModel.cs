@@ -425,6 +425,30 @@ namespace Shared.SharedUniverse
             return true;
         }
 
+        /// <summary>
+        /// Whether an object stands somewhere on a planet. All that is nowhere (planets, what flies on the star map, the proxies of
+        /// duplicants with the clothes they wear, the game's managers) sits at the origin and has to be asked what it belongs to.
+        /// </summary>
+        public static bool StandsSomewhere(float x, float y) => x > 0.01f || x < -0.01f || y > 0.01f || y < -0.01f;
+
+        /// <summary>
+        /// The paused worlds "resume everything" may start again: a planet that is being rolled back stays paused until every
+        /// client has it, or the ones that do not would miss what happens there. The others go to <paramref name="locked"/>.
+        /// </summary>
+        public static List<int> ResumableWorlds(IEnumerable<int> paused, Func<int, bool> isLocked, out List<int> locked)
+        {
+            var resumable = new List<int>();
+            locked = new List<int>();
+            foreach (int id in paused)
+            {
+                if (isLocked(id))
+                    locked.Add(id);
+                else
+                    resumable.Add(id);
+            }
+            return resumable;
+        }
+
         public static bool CanControlWorldPause(string? requesterKey, string? worldOwnerKey, bool isHost)
         {
             if (isHost)
@@ -805,6 +829,41 @@ namespace Shared.SharedUniverse
         }
 
         /// <summary>
+        /// The worlds whose clocks move together with <paramref name="worldId"/>. A pause also stops the rockets docked there, so
+        /// their interiors are moved with the planet when it resumes. A single-planet rollback puts back the planet alone:
+        /// docked interiors keep their live state, and moving their clocks would age them wrongly.
+        /// </summary>
+        public static HashSet<int> ShiftTargets(int worldId, IEnumerable<int>? dockedInteriors, bool isRollback)
+        {
+            var targets = new HashSet<int> { worldId };
+            if (!isRollback && dockedInteriors != null)
+                targets.UnionWith(dockedInteriors);
+            return targets;
+        }
+
+        /// <summary>Moves a time stamp kept in cycles (GameplayEventInstance.eventStartTime) by a pause measured in seconds.</summary>
+        public static double ShiftCycleStamp(double stampCycles, double deltaSeconds) =>
+            stampCycles + deltaSeconds / WorldTimelineModel.SecondsPerCycle;
+
+        /// <summary>
+        /// Moves a stamp that was read from the save by the time that passed for the save but not for its planet. A stamp that
+        /// was set just now (nothing was read) must not end up in the future.
+        /// </summary>
+        public static double ShiftRestoredStamp(double stamp, double owed, double now) => Math.Min(now, stamp + owed);
+
+        /// <summary>
+        /// Moves game-time stamps by <paramref name="shift"/> and then drops the ones older than <paramref name="duration"/>.
+        /// The other way round a rollback would drop every stamp: at the live clock they are all long over.
+        /// Returns how many were dropped.
+        /// </summary>
+        public static int ShiftThenExpire(List<float> times, float shift, float now, float duration)
+        {
+            for (int i = 0; i < times.Count; i++)
+                times[i] += shift;
+            return times.RemoveAll(t => now - t > duration);
+        }
+
+        /// <summary>
         /// Computes the resumed target timestamp for a suspended <c>GameScheduler</c> entry.
         /// Entries scheduled <b>while</b> a world is already paused carry <paramref name="isRelativeDelay"/> = true
         /// with their remaining delay so prior pause debt never pushes them into the far future;
@@ -882,6 +941,37 @@ namespace Shared.SharedUniverse
             }
 
             return (liveOut, suspendedOut);
+        }
+    }
+
+    /// <summary>
+    /// Pure rules for per-world paused logic propagation so a network rebuilt while its planet is paused
+    /// (live swap, wire edit, cut) still delivers its initial 0/1 signal on resume. The game's rebuild tick
+    /// force-sends to every network; a paused network misses it, so it is marked with
+    /// <c>previousValue = UNINITIALIZED_LOGIC_STATE</c> (-16, not the -1 of <c>LogicCircuitNetwork.Reset</c>) and
+    /// force-sends on its first own tick, before <c>UpdateLogicValue()</c> overwrites the mark.
+    /// </summary>
+    public static class LogicPropagationRules
+    {
+        public static bool ShouldForceSend(bool requestedForce, int previousValueBeforeUpdate, int uninitializedValue)
+            => requestedForce || previousValueBeforeUpdate == uninitializedValue;
+
+        public static bool ShouldPreserveForceForPaused(bool requestedForce)
+            => requestedForce;
+
+        /// <summary>
+        /// The mod's own propagation loop runs instead of vanilla's: for a one-world pass, while any planet is paused, and
+        /// (<paramref name="pendingForce"/>) until every marked network has sent. Vanilla does not know the mark, so handing
+        /// back to it on the tick the last paused planet resumed would lose the initial signal.
+        /// </summary>
+        public static bool ShouldTakeOver(int onlyWorldId, bool anyPausedWorld, bool pendingForce)
+            => onlyWorldId >= 0 || anyPausedWorld || pendingForce;
+
+        public static bool ShouldRunNetwork(int onlyWorldId, int networkWorldId, bool isNetworkPaused)
+        {
+            if (onlyWorldId >= 0)
+                return networkWorldId == onlyWorldId;
+            return !isNetworkPaused;
         }
     }
 }

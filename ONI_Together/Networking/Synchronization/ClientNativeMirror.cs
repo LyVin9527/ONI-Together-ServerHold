@@ -18,7 +18,7 @@ namespace ONI_Together.Networking.Synchronization
     /// <item>building / item temperatures and the radiation field, which only the native step moves, come from the host
     /// at 1 Hz (Slice 4b).</item>
     /// </list>
-    /// A live world swap is left alone (its own 0 s frames; regular frames pass with the real elapsed while it runs).
+    /// The native calls inside the steps of a live world swap are left alone; the ordinary frames between them are not.
     /// Off: the Slice 3 behaviour, live, no restart (the client's sim resumes from the mirrored state).
     /// The ~120 per-system client guards stay in place, so the off path is unchanged.
     /// </summary>
@@ -78,14 +78,13 @@ namespace ONI_Together.Networking.Synchronization
                 FramesTestMode++; // a Phase 0 test mode owns the frame
                 return;
             }
-            if (LiveWorldSwapGuard.IsSwapping)
+            bool swapWork = LiveWorldSwapGuard.InSyncWorkScope;
+            if (!Shared.Perf.NativeFrameRules.Freeze(Active, swapWork, elapsedSeconds))
             {
-                FramesDuringSwap++;
-                return;
-            }
-            if (elapsedSeconds <= 0f)
-            {
-                FramesZero++;
+                if (swapWork)
+                    FramesDuringSwap++;
+                else
+                    FramesZero++;
                 return;
             }
             elapsedSeconds = 0f;

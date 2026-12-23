@@ -192,7 +192,7 @@ flowchart LR
 ## Steam 创意工坊
 
 - **上游原始工坊页面**：[Steam Workshop `3630759126`](https://steamcommunity.com/sharedfiles/filedetails/?id=3630759126)（本分支已采用独立 `staticID: ONI_Together_ServerHold` 并禁用上游工坊自动更新检查，但因 Harmony Patch 互斥，仍请勿与上游原版同时启用）。
-- **本分支独立工坊上架状态**：筹备中（需先取得上游书面许可后公开上传；`staticID` 已定案为方案 B `ONI_Together_ServerHold`，且会从旧 `mods/config/ONI_Together/player_key.txt` 自动迁移 LAN 身份键）。
+- **本分支独立工坊上架状态**：筹备中（需先取得上游书面许可后公开上传；`staticID` 已定案为方案 B `ONI_Together_ServerHold`；设置与 `player_key.txt` 仍按程序集名保存在 `mods/config/ONI_Together/`，升级无需迁移）。
 - 完整创意工坊中英文介绍文本、订阅兼容说明（纯净 Mod / 无 `.exe` / 无 Moono）及维护者上架检查表见 👉 **[docs/release/STEAM_WORKSHOP.md](docs/release/STEAM_WORKSHOP.md)**。
 
 ---
@@ -203,7 +203,7 @@ flowchart LR
 - **当前分支**：`main`（基于上游 `v0.8.1` / `450822e0`）
 - **发布基线**：Protocol 39 / 独立分支身份（`Option B`）
 - **协议版本**：`ProtocolCompatibility.CurrentProtocolVersion = 39`（强校验协议号 + `PacketFingerprint`，不同构建禁止混联）
-- **Mod 标识**：`title: Oxygen Not Included Together (Server Hold)`、`staticID: ONI_Together_ServerHold`、`description: Server Mode & Shared Universe fork of Oxygen Not Included Together (based on upstream by Lyraedan).`、`version: 0.8.1-alpha`、`minimumSupportedBuild: 764025`、`APIVersion: 2`（程序集保持 `ONI_Together.dll` 以兼容现有存档与 Harmony 引用；已禁用上游 `3630759126` 自动更新检查，并自动迁移旧版 `mods/config/ONI_Together/player_key.txt`）
+- **Mod 标识**：`title: Oxygen Not Included Together (Server Hold)`、`staticID: ONI_Together_ServerHold`、`description: Server Mode & Shared Universe fork of Oxygen Not Included Together (based on upstream by Lyraedan).`、`version: 0.8.1-alpha`、`minimumSupportedBuild: 764025`、`APIVersion: 2`（程序集保持 `ONI_Together.dll` 以兼容现有存档与 Harmony 引用；已禁用上游 `3630759126` 自动更新检查；设置与 LAN 身份键保存在 `mods/config/ONI_Together/`，按程序集名不随 `staticID` 变，升级无需迁移）
 - **干净脱敏 `ONI_Together.dll` SHA-256（`<Deterministic>` + `<PathMap>`，0 构建机路径）**：`521db1d4f7db4d5aeb98fc13a47f59c449c51fb7d8a87326b85c05aa64a37f89`（`8,379,904` 字节；排除 `.pdb`）
 - **参考 `oni-moono` 官方包 SHA-256（`v2026.12.04.01`）**：`d2c064c3e732b876a59b99aca2d285d6539052fbd962bd9ae8621878e9e19a6e`（`45,870,207` 字节，不随本仓库分发）
 

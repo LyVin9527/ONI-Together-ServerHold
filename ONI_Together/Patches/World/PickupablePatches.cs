@@ -247,7 +247,9 @@ namespace ONI_Together.Patches.World
                         return;
 
                     identity.RemovalBroadcastSent = true;
-                    PacketSender.SendToAllClients(new GroundItemPickedUpPacket { NetId = identity.NetId });
+                    PacketSender.SendToAllClients(new GroundItemPickedUpPacket { NetId = identity.NetId },
+                        Shared.Sync.RemovalBroadcastRules.OnEventLane(inStorage, Shared.Time.MonotonicClock.Seconds - identity.StoreSentAt)
+                            ? PacketSendMode.ReliableEventLane : PacketSendMode.Reliable);
                 }
                 catch (System.Exception ex)
                 {

@@ -90,7 +90,7 @@ namespace ONI_Together.Networking
 
 		void UpdateTileTexture(BuildingDef def)
 		{
-			if (!_placeSprites.TryGetValue(def, out var sprite))
+			if (!_placeSprites.TryGetValue(def, out var sprite) || sprite == null)
 			{
 				if (!_tileInfos.TryGetValue(def, out var renderInfo))
 				{
@@ -110,21 +110,26 @@ namespace ONI_Together.Networking
 					(uMax - uMin) * tex.width,
 					(vMax - vMin) * tex.height
 				);
-				sprite = Sprite.Create(tex, rect, new(0.5f, 0.5f), 128); // 128 ppu 
+				sprite = _placeSprites[def] = Sprite.Create(tex, rect, new(0.5f, 0.5f), 128); // 128 ppu
 			}
 			TileSpriteRenderer.sprite = sprite;
 		}
 
+		static Material _tileMaterial; // one for all: the color is the renderer's own
+
 		void InstantiateTileRenderer()
 		{
+			if (_tileMaterial == null)
+			{
+				_tileMaterial = new Material(Shader.Find("TextMeshPro/Sprite"))
+				{
+					renderQueue = 4501
+				};
+				_tileMaterial.SetInt("_ZWrite", 1);
+			}
 			var textureGO = new GameObject("TileRenderer");
 			var renderer = textureGO.AddComponent<SpriteRenderer>();
-			var mat = new Material(Shader.Find("TextMeshPro/Sprite"))
-			{
-				renderQueue = 4501
-			};
-			mat.SetInt("_ZWrite", 1);
-			renderer.material = mat;
+			renderer.sharedMaterial = _tileMaterial;
 			TileSpriteRenderer = renderer;
 		}
 
@@ -206,7 +211,8 @@ namespace ONI_Together.Networking
 			this._allowedToPlaceVis = allowedToPlaceVis;
 			UpdateVisualColor();
 
-			if (lastPrefabId.Equals(buildingPrefabId) && !_visualizer.IsNullOrDestroyed())
+			// A tile has no building object, only the sprite.
+			if (Shared.Perf.CursorVisualRules.Keep(lastPrefabId, buildingPrefabId, hasBuilding: !_visualizer.IsNullOrDestroyed(), hasTile: TileSpriteRenderer != null))
 			{
 				UpdatePosition(position); // Instead of updating the visualizer object update its position
 				return;

@@ -326,9 +326,12 @@ namespace ONI_Together.Networking.Packets.Core
 
 			private void ApplyVisualizers(PlayerCursor cursor, Vector3 position)
 			{
-				cursor.buildingVisualiser.UpdateVisualizer(_buildingPrefabId, position, _buildingOrientation, _color, _buildingAllowed);
-				cursor.areaVisualizer.UpdateArea(_color, _areaDownPos, position, _dragging, _dragMode, _lengthLimit, _hasBrushPreview, _brushRadius);
-				cursor.utilityVisualizer.UpdatePath(_buildingPrefabId, _utilityPathData, _color);
+				if (!ONI_Together.ServerMode.DedicatedHeadlessPatches.ShouldSkipVisuals())
+				{
+					cursor.buildingVisualiser.UpdateVisualizer(_buildingPrefabId, position, _buildingOrientation, _color, _buildingAllowed);
+					cursor.areaVisualizer.UpdateArea(_color, _areaDownPos, position, _dragging, _dragMode, _lengthLimit, _hasBrushPreview, _brushRadius);
+					cursor.utilityVisualizer.UpdatePath(_buildingPrefabId, _utilityPathData, _color);
+				}
 
 				// Dynamically adjust the player's chunk subscriptions based off their active viewport world
 				if (MultiplayerSession.IsHost)

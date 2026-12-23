@@ -126,6 +126,14 @@ namespace ONI_Together.Networking.Packets.Tools
 				return;
 			}
 
+			// The tools without a command of their own (sweep, disinfect, empty pipe...): see CommandHost.IsHeldBySwap.
+			int targetCell = ToolMode == DragToolMode.OnDragTool ? cell : Grid.PosToCell(downPos);
+			if (MultiplayerSession.IsHost && ONI_Together.Commands.CommandHost.IsHeldBySwap(targetCell))
+			{
+				DebugConsole.Log($"[FilteredDragToolPacket] {ToolInstance.name} at {targetCell} ignored: its planet is being rolled back.");
+				return;
+			}
+
 			FilteredDragTool filteredToolInstance = ToolInstance as FilteredDragTool;
 			bool             isFilteredTool       = filteredToolInstance != null;
 			HashSet<string>  cachedFilters        = [];

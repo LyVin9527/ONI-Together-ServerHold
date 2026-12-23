@@ -86,6 +86,11 @@ namespace ONI_Together.Patches.GamePatches
             ONI_Together.Networking.Packets.World.FogRevealSyncManager.ResetOnLevelLoad();
             ONI_Together.Patches.World.WorldGenPoiBuildingBroadcastPatch.ResetOnLevelLoad();
             ONI_Together.Rockets.StarmapSyncer.ResetOnLevelLoad();
+            // A client that reloads in the middle of a live world swap: its coroutine ends with the scene, its flags would not.
+            ONI_Together.SharedUniverse.LiveWorldSwapService.ResetOnLevelLoad();
+            ONI_Together.SharedUniverse.SingleWorldSwapChunkPacket.ResetOnLevelLoad();
+            ONI_Together.Patches.World.ConstructionSites.ResetOnLevelLoad();
+            ONI_Together.Patches.World.ReconstructablePatches.ResetOnLevelLoad();
 		}
     }
 

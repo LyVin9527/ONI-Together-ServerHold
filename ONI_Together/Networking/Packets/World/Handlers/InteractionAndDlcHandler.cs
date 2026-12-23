@@ -140,14 +140,7 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 				studyable.Trigger(-1436775550); // GameHashes.OnStudyCompleted
 				if (studyable.TryGetComponent<Geyser>(out var geyser) && geyser != null)
 					geyser.RefreshGeotunerFeedback();
-				if (!ONI_Together.Misc.Utils.IsAnyTextInputFocused()
-					&& studyable.TryGetComponent<KSelectable>(out var sel)
-					&& SelectTool.Instance != null
-					&& SelectTool.Instance.selected == sel)
-				{
-					SelectTool.Instance.Select(null, true);
-					SelectTool.Instance.Select(sel, true);
-				}
+				ONI_Together.Patches.World.SideScreen.SideScreenRefresh.Request(studyable.gameObject);
 			}
 		}
 

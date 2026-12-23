@@ -20,6 +20,9 @@ namespace ONI_Together.Scripts.Buildings
 		private Operational _cachedOperational;
 		private EnergyConsumerSelfSustaining _cachedEnergyConsumer;
 
+		/// <summary>Everything operational that is spawned (on the host as well): buildings, and a dozen things that are none.</summary>
+		public static IReadOnlyCollection<Operational> All => ByOperational.Keys;
+
 		public static bool TryGet(Operational op, out ClientReceiver_Operational receiver)
 		{
 			if (op != null && ByOperational.TryGetValue(op, out receiver) && receiver != null)
@@ -55,6 +58,10 @@ namespace ONI_Together.Scripts.Buildings
 				ByEnergyConsumer[_cachedEnergyConsumer] = this;
 
 			if (MultiplayerSession.IsHost)
+				return;
+
+			// Restored by a live rollback: the host sends the whole planet's states once this client has confirmed it.
+			if (ONI_Together.SharedUniverse.LiveWorldSwapGuard.IsSpawningSwapObject(gameObject))
 				return;
 
 			// Built while playing: ask for this one. A building from the save spawns while the

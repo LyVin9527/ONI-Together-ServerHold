@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Text;
 using Newtonsoft.Json;
 using PeterHan.PLib.Options;
+using Shared.Helpers;
 using UnityEngine;
 
 namespace ONI_Together
@@ -12,7 +14,61 @@ namespace ONI_Together
     [ConfigFile(SharedConfigLocation: true)]
     public class Configuration : SingletonOptions<Configuration>, IOptions
     {
- 
+        // The file is there but could not be read: this run plays with the defaults and must not write them over it.
+        private static bool _leaveFileAlone;
+        private static bool _toldNotSaved;
+
+        /// <summary>
+        /// Instead of the options library's own: that takes a file it cannot read for no file, and the defaults it then returns
+        /// were saved over it by the first migration (<see cref="EnsureDefaultsMigrated"/>).
+        /// </summary>
+        public static new Configuration Instance
+        {
+            get
+            {
+                if (instance == null)
+                {
+                    string note = Load(out var loaded);
+                    instance = loaded; // before anything is logged: the log may ask for the settings
+                    if (note.Length > 0)
+                        DebugTools.DebugConsole.LogWarning(note);
+                }
+                return instance;
+            }
+            protected set
+            {
+                if (value != null)
+                    instance = value;
+            }
+        }
+
+        private static string Load(out Configuration loaded)
+        {
+            string note = string.Empty;
+            string path = POptions.GetConfigFilePath(typeof(Configuration));
+            var state = SettingsFile.Read<Configuration>(() => File.ReadAllText(path), text => JsonConvert.DeserializeObject<Configuration>(text),
+                out loaded, out string problem, () => System.Threading.Thread.Sleep(100));
+            if (state == SettingsFileState.Damaged)
+            {
+                try
+                {
+                    note = $"[Configuration] '{path}' is damaged ({problem}). Kept as '{SettingsFile.SetAside(path, System.DateTime.Now)}', starting with the defaults.";
+                }
+                catch (Exception ex)
+                {
+                    _leaveFileAlone = true;
+                    note = $"[Configuration] '{path}' is damaged ({problem}) and could not be set aside ({ex.Message}). Defaults for this run, nothing will be saved.";
+                }
+            }
+            else if (state == SettingsFileState.Unreadable)
+            {
+                _leaveFileAlone = true;
+                note = $"[Configuration] '{path}' could not be read ({problem}). Defaults for this run, nothing will be saved.";
+            }
+            loaded ??= new Configuration();
+            return note;
+        }
+
         [JsonProperty]
         public HostSettings Host { get; set; } = new HostSettings();
 
@@ -365,7 +421,22 @@ namespace ONI_Together
 
         public void Save()
         {
-            POptions.WriteSettings(this);
+            if (_leaveFileAlone)
+            {
+                if (!_toldNotSaved)
+                    DebugTools.DebugConsole.LogWarning("[Configuration] Not saved: the settings file could not be read when the game started. Restart the game to use it again.");
+                _toldNotSaved = true;
+                return;
+            }
+            try
+            {
+                // Written beside the file and then swapped in: stopped halfway, the options library's own way leaves half a file.
+                ServerMode.DedicatedServerConfig.WriteAllTextAtomic(POptions.GetConfigFilePath(typeof(Configuration)), JsonConvert.SerializeObject(this));
+            }
+            catch (Exception ex)
+            {
+                DebugTools.DebugConsole.LogWarning($"[Configuration] Saving the settings failed: {ex.Message}");
+            }
         }
 
         public IEnumerable<IOptionsEntry> CreateOptions()
@@ -378,6 +449,7 @@ namespace ONI_Together
             if (Host?.Server != null && Host.Server.PausePolicyVersion < CurrentPausePolicyVersion)
                 Host.Server.PausePolicyVersion = CurrentPausePolicyVersion;
             Instance = this;
+            _leaveFileAlone = false; // the options library has just written what the player chose
         }
     }
 

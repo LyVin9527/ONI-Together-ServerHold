@@ -1,6 +1,7 @@
 ﻿using ONI_Together.DebugTools;
 using ONI_Together.Networking.Packets.Architecture;
 using Steamworks;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,9 +12,15 @@ using static STRINGS.MISC;
 
 namespace ONI_Together.Networking.Packets.Tools.Build
 {
-    public class BuildPacket : IPacket
+    /// <summary>
+    /// A construction site the host placed. On the lane of DeconstructCompletePacket: when a building changes its material the
+    /// old one is removed and the new site placed, and lanes do not keep each other's order.
+    /// </summary>
+    public class BuildPacket : IPacket, IEventLanePacket
     {
         private const int MaxMaterialTagCount = 64;
+        /// <summary>Frames a client keeps trying while the place is taken (an object that was removed goes at the end of its frame).</summary>
+        private const int PlaceRetryFrames = 10;
 
         private string PrefabID;
         private int Cell;
@@ -28,7 +35,8 @@ namespace ONI_Together.Networking.Packets.Tools.Build
         {
         }
 
-        public BuildPacket(string prefabID, int cell, Orientation orientation, IEnumerable<Tag> materials, ObjectLayer objectLayer, bool instantBuild = false, string facadeID = "DEFAULT_FACADE")
+        /// <param name="priority">The site's own priority; null: what the local player has set in the build menu.</param>
+        public BuildPacket(string prefabID, int cell, Orientation orientation, IEnumerable<Tag> materials, ObjectLayer objectLayer, bool instantBuild = false, string facadeID = "DEFAULT_FACADE", PrioritySetting? priority = null)
         {
             using var _ = Profiler.Scope();
 
@@ -39,7 +47,9 @@ namespace ONI_Together.Networking.Packets.Tools.Build
             InstantBuild = instantBuild;
             FacadeID = string.IsNullOrEmpty(facadeID) ? "DEFAULT_FACADE" : facadeID;
 
-            if (PlanScreen.Instance)
+            if (priority.HasValue)
+                Priority = priority.Value;
+            else if (PlanScreen.Instance)
                 Priority = PlanScreen.Instance.GetBuildingPriority();
 
             ObjectLayer = objectLayer;
@@ -94,7 +104,6 @@ namespace ONI_Together.Networking.Packets.Tools.Build
         public void OnDispatched()
         {
             using var _ = Profiler.Scope();
-            using var mirrorScope = ONI_Together.Networking.Synchronization.ClientSimWriteFilter.Enter(Shared.Sync.MirrorWriteScope.HostCells); // Slice 4a: a build the host placed
 
             if (!Grid.IsValidCell(Cell))
             {
@@ -109,6 +118,32 @@ namespace ONI_Together.Networking.Packets.Tools.Build
                 return;
             }
 
+            if (Place(def) == null && !InstantBuild && !MultiplayerSession.IsHost)
+                CoroutineRunner.RunOne(PlaceWhenFree(def));
+        }
+
+        /// <summary>
+        /// The site could not be placed: the building it replaces is still in the way. Nothing repeats this packet, and the
+        /// reconciler does not cover sites, so without a second try the host's site would stay invisible here.
+        /// </summary>
+        private IEnumerator PlaceWhenFree(BuildingDef def)
+        {
+            for (int i = 0; i < PlaceRetryFrames; i++)
+            {
+                // The site is there already (another packet or this client's own command placed it).
+                if (ONI_Together.Commands.SitePlacer.State(def, Cell, ObjectLayer, Orientation, out _) == 1)
+                    yield break;
+                yield return null;
+                if (!MultiplayerSession.InActiveSession || Place(def) != null)
+                    yield break;
+            }
+            DebugConsole.LogWarning($"[BuildPacket] The host's site of {PrefabID} at {Cell} could not be placed in {PlaceRetryFrames} frames; asking for the area again.");
+            ONI_Together.Commands.CommandClient.RequestLinkResync(Cell);
+        }
+
+        private GameObject Place(BuildingDef def)
+        {
+            using var mirrorScope = ONI_Together.Networking.Synchronization.ClientSimWriteFilter.Enter(Shared.Sync.MirrorWriteScope.HostCells); // Slice 4a: a build the host placed
             var selected_elements = MaterialTags.Select(t => TagManager.Create(t)).ToList();
             Vector3 pos = Grid.CellToPosCBC(Cell, Grid.SceneLayer.Building);
 
@@ -129,6 +164,7 @@ namespace ONI_Together.Networking.Packets.Tools.Build
                     id.RegisterIdentity();
                 DebugConsole.Log("[BuildPacket] Built item " + def);
             }
+            return builtItem;
         }
 
         private string SafeFacade => string.IsNullOrEmpty(FacadeID) ? "DEFAULT_FACADE" : FacadeID;

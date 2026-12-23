@@ -34,7 +34,7 @@
 3. **独立分支身份 (`ONI_Together_ServerHold`) 与纯净发布**
    - `staticID` 设为 `ONI_Together_ServerHold`，游戏内标题 `Oxygen Not Included Together (Server Hold)`，程序集仍保持 `ONI_Together.dll` 兼容既有存档与 Harmony 引用。
    - 禁用上游创意工坊 `3630759126` 自动更新检查（`Updater.cs`），避免被不兼容包覆盖。
-   - 首次运行时自动将旧版 `mods/config/ONI_Together/player_key.txt` 复制迁移至 `mods/config/ONI_Together_ServerHold/player_key.txt`（保留原母星认领身份）。
+   - 设置与 LAN 身份键保存在 `mods/config/ONI_Together/`（按程序集名，不随 `staticID` 变），升级无需迁移；备份或换机请整目录拷贝，不要搬到 `ONI_Together_ServerHold/`。
    - 仅包含并启用 **`ONI_Together_dev`**，**完全移除** `DGSM2`、`BetterInfoCards`、`BiggerCameraZoomOut`、`Blueprints fixed` 等第三方 Mod 打包/推荐目录（零硬依赖，原版 Mono ↔ `oni-moono` 互通）。
 4. **Windows 一键开服/房主脚本 & Web 控制看板**
    - 新增 `一键启动-专用服务器.bat`、`一键启动-房主模式.bat`、`一键更新Mod.bat` 与 `AGENT_INSTALL.md`（AI Agent 一键安装手册）。
@@ -71,7 +71,7 @@
 
 **ONI Together `v0.8.1-p39` (Protocol 39, Option B `staticID: ONI_Together_ServerHold`)** — clean source-only public repo export at [LyVin9527/ONI-Together-ServerHold](https://github.com/LyVin9527/ONI-Together-ServerHold) (`main`), based on upstream [Lyraedan/Oxygen_Not_Included_Together](https://github.com/Lyraedan/Oxygen_Not_Included_Together) `v0.8.1`.
 
-- **Breaking protocol & independent identity**: All peers must update to **Protocol 39** simultaneously. `staticID` is now `ONI_Together_ServerHold` (`AssemblyName` stays `ONI_Together.dll` for save compatibility), upstream `3630759126` auto-update check is disabled, and legacy `mods/config/ONI_Together/player_key.txt` migrates automatically.
+- **Breaking protocol & independent identity**: All peers must update to **Protocol 39** simultaneously. `staticID` is now `ONI_Together_ServerHold` (`AssemblyName` stays `ONI_Together.dll` for save compatibility), upstream `3630759126` auto-update check is disabled, and settings plus the LAN identity key stay in `mods/config/ONI_Together/` (named after the assembly, not the `staticID`) — nothing needs migrating.
 - **Key features**: Dedicated Server Mode with 64-bit `MonotonicClock`, Shared Universe (11 layouts, 2–12 homes / 12–32 worlds), per-planet independent pause & live in-place rollback, Sim-Edge 64-tick sync, B0 Client Native Mirror (`51.3 fps` vs `14.7 fps` at 3× on large save), and Node.js 24 Web Control Panel.
 - **Pure mod & Moono**: Zero bundled 3rd-party QoL mods (no hard deps), zero `.pdb`/`.pot`, `<Deterministic>` + `<PathMap>` path-scrubbed DLL. Optional `oni-moono v2026.12.04.01` is the unmodified official release downloaded at setup time and SHA-256 verified (Vanilla Mono ↔ Moono cross-play supported).
 - **Compliance reminders**: Subject to [Lyraedan ONI Together License v1.0](../../LICENSE.md) (source-available; written permission required before distributing compiled fork binaries). Never publicly upload `oni-moono` (`All Rights Reserved`) or `*-local-only.zip`.

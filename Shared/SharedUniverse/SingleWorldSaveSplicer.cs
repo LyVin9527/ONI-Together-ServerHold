@@ -286,9 +286,25 @@ namespace Shared.SharedUniverse
         public List<int> LiveWorldRocketIds { get; } = new List<int>();
     }
 
+    /// <summary>
+    /// Loose and stored items that crossed the target world's border between the checkpoint and now, found by InstanceID and
+    /// prefab: mail and conveyor goods keep both on their way. Goods merged into another stack have no id of their own any
+    /// more and are not found.
+    /// </summary>
+    public sealed class CrossedItems
+    {
+        /// <summary>Prefabs of items that were on the target world at the checkpoint and are elsewhere now: left out, or they would
+        /// exist twice (of a pile only as much as there is of it over there).</summary>
+        public List<string> LeftOut { get; } = new List<string>();
+        /// <summary>Prefabs of items that were elsewhere at the checkpoint and are on the target world now: they go with its live state.</summary>
+        public List<string> Vanishing { get; } = new List<string>();
+    }
+
     public sealed class SingleWorldSpliceOptions
     {
         public WorldRect TargetWorld;
+        /// <summary>Ids given out while splicing start above this (the running game's next id), not only above the ids seen in the saves.</summary>
+        public int MinNewInstanceId;
         /// <summary>Optional KPrefabID InstanceID offset inside KPrefabID component blob (default 0).</summary>
         public int KPrefabInstanceIdOffset = 0;
         /// <summary>Optional delegate to splice SaveFileRoot + Game.SaveSettings prefix bytes (args: liveDir, histDir, livePrefix, histPrefix, minNextUniqueId).</summary>
@@ -320,6 +336,9 @@ namespace Shared.SharedUniverse
         public string Error = string.Empty;
         public CrossWorldConflictReport ConflictReport = new CrossWorldConflictReport();
         public byte[] OutputSaveBytes = Array.Empty<byte>();
+        public int DeduplicatedNetIds;
+        /// <summary>Goods that crossed the planet's border since the checkpoint (for the players' notice).</summary>
+        public CrossedItems CrossedItems = new CrossedItems();
         public int SplicedSimCells;
         public int ReplacedEntityCount;
         public int KeptOtherWorldEntityCount;
@@ -334,6 +353,10 @@ namespace Shared.SharedUniverse
         public byte[] SolidConduitEntriesForTarget = Array.Empty<byte>();
         public Dictionary<int, int> RemappedInstanceIds = new Dictionary<int, int>();
         public HashSet<int> TargetHistoricalDupeOriginalIds = new HashSet<int>();
+        /// <summary>The live save's records of the target world per save group: what the swap replaces (not sent, host only).</summary>
+        public Dictionary<string, int> LiveOwnedPrefabCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        /// <summary>Goods that crossed the planet's border since the checkpoint (host only, for the players' notice).</summary>
+        public CrossedItems CrossedItems = new CrossedItems();
         public int ReplacedEntityCount;
         public int DeduplicatedInstanceIds;
         public int DeduplicatedNetIds;
@@ -650,7 +673,11 @@ namespace Shared.SharedUniverse
                     out replacedCount,
                     out keptCount,
                     out dedupCount,
-                    out outputMaxInstanceId);
+                    out int dedupNetIds,
+                    out outputMaxInstanceId,
+                    out var crossed);
+                result.DeduplicatedNetIds = dedupNetIds;
+                result.CrossedItems = crossed;
             }
             catch (Exception ex)
             {
@@ -720,9 +747,45 @@ namespace Shared.SharedUniverse
                 GameSaveDataSection = splicedGameSaveData,
             };
 
-            result.OutputSaveBytes = Write(outputDoc);
+            byte[] output = Write(outputDoc);
+            string? damage = CheckOutput(output, outputDoc);
+            if (damage != null)
+            {
+                result.Error = $"拼接出的存档自检不通过: {damage}";
+                return result;
+            }
+            result.OutputSaveBytes = output;
             result.Success = true;
             return result;
+        }
+
+        /// <summary>
+        /// Reads a spliced save back before anything is replaced with it: null when it holds what was written, else what is
+        /// wrong (it cannot be read, or the grid, the prefab groups or their record counts differ).
+        /// </summary>
+        public static string? CheckOutput(byte[] output, SaveFileDocument written)
+        {
+            SaveFileDocument back;
+            try
+            {
+                back = Parse(output);
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+            if (back.SimSave.SimWidth != written.SimSave.SimWidth || back.SimSave.SimHeight != written.SimSave.SimHeight)
+                return $"grid {back.SimSave.GridWidth}x{back.SimSave.GridHeight}, expected {written.SimSave.GridWidth}x{written.SimSave.GridHeight}";
+            if (back.Ksav.Groups.Count != written.Ksav.Groups.Count)
+                return $"{back.Ksav.Groups.Count} prefab groups, expected {written.Ksav.Groups.Count}";
+            for (int g = 0; g < back.Ksav.Groups.Count; g++)
+            {
+                var a = back.Ksav.Groups[g];
+                var b = written.Ksav.Groups[g];
+                if (a.PrefabTag != b.PrefabTag || a.Records.Count != b.Records.Count)
+                    return $"group {g} is {a.PrefabTag} x{a.Records.Count}, expected {b.PrefabTag} x{b.Records.Count}";
+            }
+            return null;
         }
 
         /// <summary>
@@ -893,28 +956,26 @@ namespace Shared.SharedUniverse
             var liveTargetProxyIds = CollectMinionProxyIdsForDupes(live, liveTargetDupeIds);
             var histTargetProxyIds = CollectMinionProxyIdsForDupes(historical, histTargetDupeIds);
 
-            var usedInstanceIds = new HashSet<int>();
+            // Ids of kept live objects are only read: a payload record keeps its own id also when a kept object has the same one
+            // (two timelines gave it out twice), because most references to it are opaque bytes that cannot be rewritten.
+            // Phase 4 moves the live object to a fresh id instead (LiveWorldSwapRules.PlanClientKPrefabIdRelocations).
+            var keptInstanceIds = new HashSet<int>();
+            var keptItems = new Dictionary<int, SaveLoadRootRecord>();
+            var usedInstanceIds = new HashSet<int>(); // inside the payload
             var usedNetIds = new HashSet<int>();
-            if (extraUsedNetIds != null)
-            {
-                foreach (int nid in extraUsedNetIds)
-                {
-                    if (nid != 0)
-                        usedNetIds.Add(nid);
-                }
-            }
-            int localMaxId = 100000;
+            int localMaxId = Math.Max(100000, options.MinNewInstanceId);
 
             void RegisterKept(SaveLoadRootRecord rec, int storageHeaderBytes)
             {
                 if (rec.TryReadKPrefabInstanceId(out int id) && id != 0)
                 {
-                    usedInstanceIds.Add(id);
+                    keptInstanceIds.Add(id);
                     if (id > localMaxId) localMaxId = id;
                 }
                 if (rec.TryReadNetworkIdentityNetId(out int nid) && nid != 0)
                     usedNetIds.Add(nid);
-                CollectInlineStorageIdsAndNetIds(rec, storageHeaderBytes, usedInstanceIds, usedNetIds, ref localMaxId);
+                CollectInlineStorageIdsAndNetIds(rec, storageHeaderBytes, keptInstanceIds, usedNetIds, ref localMaxId);
+                VisitItems(rec, storageHeaderBytes, (itemId, item) => keptItems[itemId] = item);
             }
 
             // 1. Register all KEPT live records (other worlds + global singletons + SaveGame + other-world solid conduits).
@@ -934,6 +995,9 @@ namespace Shared.SharedUniverse
                 }
             }
 
+            var liveOwnedPrefabCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var replacedItems = new Dictionary<int, string>();
+            var replacedBuildingNetIds = new HashSet<int>();
             foreach (var g in live.Groups)
             {
                 if (g.PrefabTag == "SaveGame")
@@ -942,11 +1006,32 @@ namespace Shared.SharedUniverse
                 {
                     var rec = g.Records[i];
                     if (IsRecordOwnedByTargetWorld(rec, targetWorld, liveTargetDupeIds, liveTargetProxyIds, liveStoredTargetIds, liveEquipAssigneeOffset, options.IsClusterGridEntityPrefab))
+                    {
+                        liveOwnedPrefabCounts.TryGetValue(g.PrefabTag, out int owned);
+                        liveOwnedPrefabCounts[g.PrefabTag] = owned + 1;
+                        if (rec.FindComponent("BuildingComplete") != null && rec.TryReadNetworkIdentityNetId(out int buildingNid))
+                            replacedBuildingNetIds.Add(buildingNid);
+                        VisitItems(rec, liveStorageHeaderBytes, (itemId, item) => replacedItems[itemId] = item.PrefabTag);
                         continue;
+                    }
                     RegisterKept(rec, liveStorageHeaderBytes);
                 }
             }
+            VisitConveyorItems(liveSaveGame, liveStorageHeaderBytes, cell => targetWorld.ContainsCell(cell, gridWidth), (itemId, item) => replacedItems[itemId] = item.PrefabTag);
 
+            // The running game's NetIds, without those of the planet's own buildings: a building's NetId comes from its prefab and
+            // cell, so the restored one keeps it, and packets already under way still find it. The planet's loose objects do
+            // take new ones: a late pickup or removal of the replaced object must not hit the restored one.
+            if (extraUsedNetIds != null)
+            {
+                foreach (int nid in extraUsedNetIds)
+                {
+                    if (nid != 0 && !replacedBuildingNetIds.Contains(nid))
+                        usedNetIds.Add(nid);
+                }
+            }
+
+            var crossed = new CrossedItems();
             // 2. Collect all target-world historical records and scan max InstanceID.
             var histAdditions = new List<(string Tag, SaveLoadRootRecord Record)>();
             var groupOrder = new List<string>();
@@ -967,13 +1052,22 @@ namespace Shared.SharedUniverse
                 for (int i = 0; i < g.Records.Count; i++)
                 {
                     var rec = g.Records[i];
-                    if (IsRecordOwnedByTargetWorld(rec, targetWorld, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab))
+                    if (IsRecordOwnedByTargetWorld(rec, targetWorld, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab)
+                        || IsLandedPayloadGoneSince(rec, targetWorld, keptInstanceIds))
                     {
+                        if (IsLooseItem(rec) && TakeOffWhatLeft(rec, keptItems, crossed.LeftOut, out _))
+                            continue;
+                        RemoveStoredItems(rec, histStorageHeaderBytes, keptItems, crossed.LeftOut);
                         EnsureGroup(g.PrefabTag);
                         histAdditions.Add((g.PrefabTag, rec));
                     }
+                    else
+                    {
+                        VisitItems(rec, histStorageHeaderBytes, (itemId, item) => NoteVanishing(replacedItems, itemId, item.PrefabTag, crossed));
+                    }
                 }
             }
+            VisitConveyorItems(histSaveGame, histStorageHeaderBytes, cell => !targetWorld.ContainsCell(cell, gridWidth), (itemId, item) => NoteVanishing(replacedItems, itemId, item.PrefabTag, crossed));
 
             var tempMaxScan = new HashSet<int>();
             for (int i = 0; i < histAdditions.Count; i++)
@@ -1049,6 +1143,9 @@ namespace Shared.SharedUniverse
                         if (!targetWorld.ContainsCell(item.Cell, gridWidth))
                             continue;
                         var root = item.Root;
+                        if (IsLooseItem(root) && TakeOffWhatLeft(root, keptItems, crossed.LeftOut, out _))
+                            continue;
+                        RemoveStoredItems(root, histStorageHeaderBytes, keptItems, crossed.LeftOut);
                         if (root.TryReadKPrefabInstanceId(out int id) && id != 0 && !usedInstanceIds.Add(id))
                         {
                             int newId = ++localMaxId;
@@ -1140,6 +1237,8 @@ namespace Shared.SharedUniverse
                 SolidConduitEntriesForTarget = targetSolidConduits,
                 RemappedInstanceIds = remappedIds,
                 TargetHistoricalDupeOriginalIds = histTargetDupeIds,
+                LiveOwnedPrefabCounts = liveOwnedPrefabCounts,
+                CrossedItems = crossed,
                 ReplacedEntityCount = histAdditions.Count,
                 DeduplicatedInstanceIds = dedupInstanceIds,
                 DeduplicatedNetIds = dedupNetIds,
@@ -1220,15 +1319,21 @@ namespace Shared.SharedUniverse
             out int replacedCount,
             out int keptCount,
             out int dedupCount,
-            out int maxInstanceId)
+            out int dedupNetIds,
+            out int maxInstanceId,
+            out CrossedItems crossedItems)
         {
             var live = liveDoc.Ksav;
             var historical = histDoc.Ksav;
             var targetWorld = options.TargetWorld;
+            int gridWidth = liveDoc.SimSave.GridWidth;
 
             replacedCount = 0;
             keptCount = 0;
             dedupCount = 0;
+            dedupNetIds = 0;
+            var crossed = new CrossedItems();
+            crossedItems = crossed;
 
             int liveStorageHeaderBytes = ComputeFixedPrefixSizeFromDirectory(liveDoc.DirectoryTemplates, "Storage", defaultSize: 10);
             int histStorageHeaderBytes = ComputeFixedPrefixSizeFromDirectory(histDoc.DirectoryTemplates, "Storage", defaultSize: 10);
@@ -1274,7 +1379,11 @@ namespace Shared.SharedUniverse
             }
 
             var usedInstanceIds = new HashSet<int>();
-            int localMaxId = 100000;
+            var usedNetIds = new HashSet<int>();
+            var keptItems = new Dictionary<int, SaveLoadRootRecord>();
+            var replacedItems = new Dictionary<int, string>();
+            int netIdSeed = unchecked(targetWorld.WorldId * 73856093 ^ 0x51A7F319);
+            int localMaxId = Math.Max(100000, options.MinNewInstanceId);
 
             void RegisterKeptRecordIds(SaveLoadRootRecord rec, int storageHeaderBytes)
             {
@@ -1283,7 +1392,10 @@ namespace Shared.SharedUniverse
                     usedInstanceIds.Add(id);
                     if (id > localMaxId) localMaxId = id;
                 }
-                CollectInlineStorageIds(rec, storageHeaderBytes, usedInstanceIds, ref localMaxId);
+                if (rec.TryReadNetworkIdentityNetId(out int nid) && nid != 0)
+                    usedNetIds.Add(nid);
+                CollectInlineStorageIdsAndNetIds(rec, storageHeaderBytes, usedInstanceIds, usedNetIds, ref localMaxId);
+                VisitItems(rec, storageHeaderBytes, (itemId, item) => keptItems[itemId] = item);
             }
 
             // 1. Splice Group 0 ("SaveGame") singleton components (defer SolidConduitSerializer dedup until after entity IDs are known).
@@ -1306,7 +1418,10 @@ namespace Shared.SharedUniverse
                 {
                     var rec = g.Records[i];
                     if (IsRecordOwnedByTargetWorld(rec, targetWorld, liveTargetDupeIds, liveTargetProxyIds, liveStoredTargetIds, liveEquipAssigneeOffset, options.IsClusterGridEntityPrefab))
+                    {
+                        VisitItems(rec, liveStorageHeaderBytes, (itemId, item) => replacedItems[itemId] = item.PrefabTag);
                         continue;
+                    }
 
                     dest.Add(rec);
                     keptCount++;
@@ -1314,32 +1429,7 @@ namespace Shared.SharedUniverse
                 }
             }
 
-            // 3. Collect all target-world records from Historical.
-            var histAdditions = new List<(string Tag, SaveLoadRootRecord Record)>();
-            foreach (var g in historical.Groups)
-            {
-                if (g.PrefabTag == "SaveGame")
-                    continue;
-                for (int i = 0; i < g.Records.Count; i++)
-                {
-                    var rec = g.Records[i];
-                    if (IsRecordOwnedByTargetWorld(rec, targetWorld, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab))
-                        histAdditions.Add((g.PrefabTag, rec));
-                }
-            }
-
-            // Scan max ID across historical additions (including inline Storage) so newly allocated IDs never collide!
-            var tempMaxScan = new HashSet<int>();
-            for (int i = 0; i < histAdditions.Count; i++)
-            {
-                var r = histAdditions[i].Record;
-                if (r.TryReadKPrefabInstanceId(out int id) && id > localMaxId)
-                    localMaxId = id;
-                CollectInlineStorageIds(r, histStorageHeaderBytes, tempMaxScan, ref localMaxId);
-            }
-
             // Register kept Live SolidConduitSerializer inline item IDs into usedInstanceIds before deduping Historical entities!
-            int gridWidth = liveDoc.SimSave.GridWidth;
             if (liveSaveGame != null)
             {
                 var liveScs = liveSaveGame.FindComponent("SolidConduitSerializer");
@@ -1351,6 +1441,44 @@ namespace Shared.SharedUniverse
                             RegisterKeptRecordIds(item.Root, liveStorageHeaderBytes);
                     }
                 }
+            }
+            VisitConveyorItems(liveSaveGame, liveStorageHeaderBytes, cell => targetWorld.ContainsCell(cell, gridWidth), (itemId, item) => replacedItems[itemId] = item.PrefabTag);
+            var keptInstanceIds = new HashSet<int>(usedInstanceIds);
+
+            // 3. Collect all target-world records from Historical.
+            var histAdditions = new List<(string Tag, SaveLoadRootRecord Record)>();
+            foreach (var g in historical.Groups)
+            {
+                if (g.PrefabTag == "SaveGame")
+                    continue;
+                for (int i = 0; i < g.Records.Count; i++)
+                {
+                    var rec = g.Records[i];
+                    if (IsRecordOwnedByTargetWorld(rec, targetWorld, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab)
+                        || IsLandedPayloadGoneSince(rec, targetWorld, keptInstanceIds))
+                    {
+                        if (IsLooseItem(rec) && TakeOffWhatLeft(rec, keptItems, crossed.LeftOut, out _))
+                            continue;
+                        RemoveStoredItems(rec, histStorageHeaderBytes, keptItems, crossed.LeftOut);
+                        histAdditions.Add((g.PrefabTag, rec));
+                    }
+                    else
+                    {
+                        VisitItems(rec, histStorageHeaderBytes, (itemId, item) => NoteVanishing(replacedItems, itemId, item.PrefabTag, crossed));
+                    }
+                }
+            }
+            VisitConveyorItems(histSaveGame, histStorageHeaderBytes, cell => !targetWorld.ContainsCell(cell, gridWidth), (itemId, item) => NoteVanishing(replacedItems, itemId, item.PrefabTag, crossed));
+            ThrowOnClashingIds(histAdditions, keptInstanceIds);
+
+            // Scan max ID across historical additions (including inline Storage) so newly allocated IDs never collide!
+            var tempMaxScan = new HashSet<int>();
+            for (int i = 0; i < histAdditions.Count; i++)
+            {
+                var r = histAdditions[i].Record;
+                if (r.TryReadKPrefabInstanceId(out int id) && id > localMaxId)
+                    localMaxId = id;
+                CollectInlineStorageIds(r, histStorageHeaderBytes, tempMaxScan, ref localMaxId);
             }
 
             var remappedIds = new Dictionary<int, int>();
@@ -1368,7 +1496,12 @@ namespace Shared.SharedUniverse
                         dedupCount++;
                     }
                 }
-                dedupCount += DeduplicateInlineStorageIds(rec, histStorageHeaderBytes, usedInstanceIds, ref localMaxId);
+                if (rec.TryReadNetworkIdentityNetId(out int nid) && (nid == 0 || !usedNetIds.Add(nid)))
+                {
+                    rec.TryWriteNetworkIdentityNetId(LiveWorldSwapRules.AllocateUniqueNetId(ref netIdSeed, usedNetIds));
+                    dedupNetIds++;
+                }
+                DeduplicateInlineStorageIdsAndNetIds(rec, histStorageHeaderBytes, usedInstanceIds, usedNetIds, ref localMaxId, ref netIdSeed, ref dedupCount, ref dedupNetIds);
                 groupMap[tag].Add(rec);
                 replacedCount++;
             }
@@ -1380,25 +1513,21 @@ namespace Shared.SharedUniverse
                 if (scsBlob != null && scsBlob.RawBytes.Length >= 4)
                 {
                     scsBlob.RawBytes = DeduplicateSolidConduitTargetEntries(
-                        scsBlob.RawBytes, targetWorld, gridWidth, histStorageHeaderBytes, usedInstanceIds, ref localMaxId, ref dedupCount);
+                        scsBlob.RawBytes, targetWorld, gridWidth, histStorageHeaderBytes, keptItems, crossed, usedInstanceIds, usedNetIds,
+                        ref localMaxId, ref netIdSeed, ref dedupCount, ref dedupNetIds);
                 }
             }
             maxInstanceId = localMaxId;
 
-            // If any restored MinionIdentity or MinionAssignablesProxy had its InstanceID remapped, update paired references!
+            // If any restored MinionIdentity or MinionAssignablesProxy had its InstanceID remapped, update paired references
+            // (of the restored records only: a kept record means the kept object that has the old id).
             if (remappedIds.Count > 0)
             {
-                if (groupMap.TryGetValue("MinionAssignablesProxy", out var proxies))
-                {
-                    for (int i = 0; i < proxies.Count; i++)
-                    {
-                        if (proxies[i].TryReadMinionProxyTargetId(out int tid) && remappedIds.TryGetValue(tid, out int mappedTid))
-                            proxies[i].TryWriteMinionProxyTargetId(mappedTid);
-                    }
-                }
                 for (int i = 0; i < histAdditions.Count; i++)
                 {
                     var rec = histAdditions[i].Record;
+                    if (rec.PrefabTag == "MinionAssignablesProxy" && rec.TryReadMinionProxyTargetId(out int tid) && remappedIds.TryGetValue(tid, out int mappedTid))
+                        rec.TryWriteMinionProxyTargetId(mappedTid);
                     if (rec.TryReadEquippableAssigneeId(histEquipAssigneeOffset, out int aid) && remappedIds.TryGetValue(aid, out int mappedAid))
                         rec.TryWriteEquippableAssigneeId(histEquipAssigneeOffset, mappedAid);
                 }
@@ -1536,6 +1665,7 @@ namespace Shared.SharedUniverse
             Func<string, bool>? isClusterGridEntityPrefab)
         {
             // 1. Global singletons & all starmap ClusterGridEntity subclasses (which sit at (0,0,0)!) are never spliced by tile bounds.
+            //    A ClusterDestinationSelector alone does not make a starmap object: a rail gun, a building on the planet, has one too.
             if (rec.PrefabTag == "SaveGame"
                 || rec.PrefabTag == "Asteroid"
                 || rec.PrefabTag == "TemporalTear"
@@ -1552,7 +1682,6 @@ namespace Shared.SharedUniverse
                 || rec.FindComponent("ClusterGridEntity") != null
                 || rec.FindComponent("Clustercraft") != null
                 || rec.FindComponent("ClusterTraveler") != null
-                || rec.FindComponent("ClusterDestinationSelector") != null
                 || rec.FindComponent("HarvestablePOIClusterGridEntity") != null
                 || rec.FindComponent("ArtifactPOIClusterGridEntity") != null
                 || rec.FindComponent("StarmapHexCellInventory") != null)
@@ -1743,6 +1872,174 @@ namespace Shared.SharedUniverse
                     }
                 }
             }
+        }
+
+        // ---- Goods that crossed the target world's border since the checkpoint -----------------------------
+
+        /// <summary>A loose item: it can be carried, mailed or put on a conveyor (a duplicant is a Pickupable too, but not goods).</summary>
+        private static bool IsLooseItem(SaveLoadRootRecord rec)
+            => rec.FindComponent("Pickupable") != null && rec.FindComponent("MinionIdentity") == null;
+
+        /// <summary>
+        /// Takes off an item of the checkpoint what there is of it on another planet now (same id and prefab), and notes its prefab
+        /// in <paramref name="leftOut"/>. True: nothing of it is left to restore. A pile can have been used up here before its rest
+        /// was sent away; the record then keeps the difference (<paramref name="reduced"/>), and one of the two gets a new id later.
+        /// </summary>
+        private static bool TakeOffWhatLeft(SaveLoadRootRecord item, Dictionary<int, SaveLoadRootRecord> known, List<string> leftOut, out bool reduced)
+        {
+            reduced = false;
+            if (known.Count == 0 || !item.TryReadKPrefabInstanceId(out int id) || id == 0
+                || !known.TryGetValue(id, out var there) || !string.Equals(there.PrefabTag, item.PrefabTag, StringComparison.Ordinal))
+                return false;
+            leftOut.Add(item.PrefabTag);
+            if (!TryReadUnits(item, out float units) || !TryReadUnits(there, out float gone) || gone >= units * 0.999f)
+                return true;
+            var element = item.FindComponent("PrimaryElement")!;
+            var raw = (byte[])element.RawBytes.Clone();
+            Buffer.BlockCopy(BitConverter.GetBytes(units - gone), 0, raw, raw.Length - 4, 4);
+            element.RawBytes = raw;
+            reduced = true;
+            return false;
+        }
+
+        /// <summary>How much of it there is. PrimaryElement.Units is its only serialized property, and properties are written last.</summary>
+        private static bool TryReadUnits(SaveLoadRootRecord rec, out float units)
+        {
+            units = 0f;
+            var element = rec.FindComponent("PrimaryElement");
+            if (element == null || element.RawBytes.Length < 4)
+                return false;
+            units = BitConverter.ToSingle(element.RawBytes, element.RawBytes.Length - 4);
+            return units > 0f && units < 1e9f;
+        }
+
+        private static void NoteVanishing(Dictionary<int, string> replacedItems, int id, string tag, CrossedItems crossed)
+        {
+            if (id != 0 && replacedItems.TryGetValue(id, out string? knownTag) && string.Equals(knownTag, tag, StringComparison.Ordinal))
+                crossed.Vanishing.Add(tag);
+        }
+
+        /// <summary>
+        /// A cargo payload that had landed on the target world at the checkpoint and was emptied since (the live save does not
+        /// have it any more). Every other starmap object is kept as it is now, but this one's goods lie on the planet's
+        /// ground and go with it, so it comes back like any object of the planet. In space it has no place on any world.
+        /// </summary>
+        private static bool IsLandedPayloadGoneSince(SaveLoadRootRecord rec, WorldRect targetWorld, HashSet<int> keptInstanceIds)
+            => (rec.PrefabTag == "RailGunPayload" || rec.PrefabTag == "DebrisPayload")
+                && targetWorld.ContainsPosition(rec.PosX, rec.PosY)
+                && rec.TryReadKPrefabInstanceId(out int id) && !keptInstanceIds.Contains(id);
+
+        /// <summary>
+        /// Refuses a full splice when an object of the checkpoint that others refer to (building, plant, duplicant, its proxy) has
+        /// the id of something that stays. That takes two timelines (a checkpoint from before a full rollback); a new id would
+        /// leave its beds, planters, doors and state machines pointing at the other planet's object. Loose items get a new id.
+        /// </summary>
+        private static void ThrowOnClashingIds(List<(string Tag, SaveLoadRootRecord Record)> histAdditions, HashSet<int> keptInstanceIds)
+        {
+            int clashes = 0;
+            for (int i = 0; i < histAdditions.Count; i++)
+            {
+                var rec = histAdditions[i].Record;
+                if (!IsLooseItem(rec) && rec.TryReadKPrefabInstanceId(out int id) && id != 0 && keptInstanceIds.Contains(id))
+                    clashes++;
+            }
+            if (clashes > 0)
+                throw new InvalidDataException($"该检查点来自整服回档之前的另一条时间线，本星有 {clashes} 个建筑、植物或复制人的编号已被其他星球占用，无法单星拼接。请改选整服回档之后的检查点。");
+        }
+
+        /// <summary>Calls <paramref name="onItem"/> (id, record) for the record itself when it is a loose item, and for all it stores.</summary>
+        private static void VisitItems(SaveLoadRootRecord rec, int storageHeaderBytes, Action<int, SaveLoadRootRecord> onItem)
+        {
+            if (IsLooseItem(rec) && rec.TryReadKPrefabInstanceId(out int id) && id != 0)
+                onItem(id, rec);
+            for (int c = 0; c < rec.Components.Count; c++)
+            {
+                if (!TryReadStoredItems(rec.Components[c], storageHeaderBytes, out var stored))
+                    continue;
+                for (int i = 0; i < stored.Count; i++)
+                {
+                    if (!IsLooseItem(stored[i]) && stored[i].TryReadKPrefabInstanceId(out int sid) && sid != 0)
+                        onItem(sid, stored[i]);
+                    VisitItems(stored[i], storageHeaderBytes, onItem);
+                }
+            }
+        }
+
+        private static void VisitConveyorItems(SaveLoadRootRecord? saveGame, int storageHeaderBytes, Predicate<int> cellMatches, Action<int, SaveLoadRootRecord> onItem)
+        {
+            var conveyors = saveGame?.FindComponent("SolidConduitSerializer");
+            if (conveyors == null || conveyors.RawBytes.Length < 4)
+                return;
+            foreach (var item in ReadSolidConduitEntries(conveyors.RawBytes))
+            {
+                if (cellMatches(item.Cell))
+                    VisitItems(item.Root, storageHeaderBytes, onItem);
+            }
+        }
+
+        /// <summary>The records inside a Storage component; false when it is no Storage, is empty or has an unknown layout.</summary>
+        private static bool TryReadStoredItems(SaveComponentBlob comp, int storageHeaderBytes, out List<SaveLoadRootRecord> stored)
+        {
+            stored = new List<SaveLoadRootRecord>();
+            if (comp.TypeName != "Storage" || comp.RawBytes.Length < storageHeaderBytes + 4)
+                return false;
+            try
+            {
+                using var ms = new MemoryStream(comp.RawBytes, storageHeaderBytes, comp.RawBytes.Length - storageHeaderBytes, writable: false);
+                using var r = new BinaryReader(ms, Encoding.UTF8, leaveOpen: true);
+                int count = r.ReadInt32();
+                if (count <= 0 || count > 100000)
+                    return false;
+                for (int i = 0; i < count; i++)
+                    stored.Add(ReadSaveLoadRoot(r, ReadKleiString(r) ?? string.Empty));
+                return ms.Position == ms.Length;
+            }
+            catch
+            {
+                return false; // a custom layout: left alone, as everywhere else here
+            }
+        }
+
+        /// <summary>Takes the stored items that <paramref name="known"/> lists (same id and prefab) out of the record, at any depth
+        /// (<see cref="TakeOffWhatLeft"/>). True when the record changed.</summary>
+        private static bool RemoveStoredItems(SaveLoadRootRecord rec, int storageHeaderBytes, Dictionary<int, SaveLoadRootRecord> known, List<string> removedTags)
+        {
+            if (known.Count == 0)
+                return false;
+            bool any = false;
+            for (int c = 0; c < rec.Components.Count; c++)
+            {
+                var comp = rec.Components[c];
+                if (!TryReadStoredItems(comp, storageHeaderBytes, out var stored))
+                    continue;
+                bool changed = false;
+                for (int i = stored.Count - 1; i >= 0; i--)
+                {
+                    if (TakeOffWhatLeft(stored[i], known, removedTags, out bool reduced))
+                    {
+                        stored.RemoveAt(i);
+                        changed = true;
+                        continue;
+                    }
+                    changed |= reduced;
+                    changed |= RemoveStoredItems(stored[i], storageHeaderBytes, known, removedTags);
+                }
+                if (!changed)
+                    continue;
+                any = true;
+                using var outMs = new MemoryStream(comp.RawBytes.Length);
+                using var w = new BinaryWriter(outMs, Encoding.UTF8, leaveOpen: true);
+                w.Write(comp.RawBytes, 0, storageHeaderBytes);
+                w.Write(stored.Count);
+                for (int i = 0; i < stored.Count; i++)
+                {
+                    WriteKleiString(w, stored[i].PrefabTag);
+                    WriteSaveLoadRoot(w, stored[i]);
+                }
+                w.Flush();
+                comp.RawBytes = outMs.ToArray();
+            }
+            return any;
         }
 
         // ---- Inline Storage & SolidConduitSerializer InstanceID scanning / deduplication -------------------
@@ -1958,17 +2255,31 @@ namespace Shared.SharedUniverse
             WorldRect targetWorld,
             int gridWidth,
             int storageHeaderBytes,
+            Dictionary<int, SaveLoadRootRecord> keptItems,
+            CrossedItems crossed,
             HashSet<int> usedIds,
+            HashSet<int> usedNetIds,
             ref int maxId,
-            ref int dedupCount)
+            ref int netIdSeed,
+            ref int dedupCount,
+            ref int dedupNetIds)
         {
             var entries = ReadSolidConduitEntries(raw);
             bool changed = false;
-            for (int i = 0; i < entries.Count; i++)
+            for (int i = entries.Count - 1; i >= 0; i--)
             {
                 if (!targetWorld.ContainsCell(entries[i].Cell, gridWidth))
                     continue;
                 var root = entries[i].Root;
+                bool reduced = false;
+                if (IsLooseItem(root) && TakeOffWhatLeft(root, keptItems, crossed.LeftOut, out reduced))
+                {
+                    entries.RemoveAt(i);
+                    changed = true;
+                    continue;
+                }
+                changed |= reduced;
+                changed |= RemoveStoredItems(root, storageHeaderBytes, keptItems, crossed.LeftOut);
                 if (root.TryReadKPrefabInstanceId(out int id) && id != 0)
                 {
                     if (!usedIds.Add(id))
@@ -1980,12 +2291,15 @@ namespace Shared.SharedUniverse
                         changed = true;
                     }
                 }
-                int nested = DeduplicateInlineStorageIds(root, storageHeaderBytes, usedIds, ref maxId);
-                if (nested > 0)
+                if (root.TryReadNetworkIdentityNetId(out int nid) && (nid == 0 || !usedNetIds.Add(nid)))
                 {
-                    dedupCount += nested;
+                    root.TryWriteNetworkIdentityNetId(LiveWorldSwapRules.AllocateUniqueNetId(ref netIdSeed, usedNetIds));
+                    dedupNetIds++;
                     changed = true;
                 }
+                int idsBefore = dedupCount, netIdsBefore = dedupNetIds;
+                DeduplicateInlineStorageIdsAndNetIds(root, storageHeaderBytes, usedIds, usedNetIds, ref maxId, ref netIdSeed, ref dedupCount, ref dedupNetIds);
+                changed |= dedupCount != idsBefore || dedupNetIds != netIdsBefore;
             }
             if (!changed)
                 return raw;

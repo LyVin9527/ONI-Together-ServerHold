@@ -461,10 +461,10 @@ namespace ONI_Together.Networking.Packets.Tools.Build
         /// <summary>The construction site of this building at this cell, when the layer lookup did not find it.</summary>
         private void RemoveShadowedConstructionSite(BuildingDef def)
         {
-            foreach (var site in Object.FindObjectsByType<Constructable>(FindObjectsSortMode.None))
+            foreach (var site in ONI_Together.Patches.World.ConstructionSites.At(Cell))
             {
                 // Replacement sites are removed through the replacement layer above.
-                if (site == null || site.IsReplacementTile || Grid.PosToCell(site) != Cell) continue;
+                if (site == null || site.IsReplacementTile) continue;
                 var building = site.GetComponent<Building>();
                 if (building == null || building.Def != def) continue;
                 DeleteConstructionSite(site.gameObject);

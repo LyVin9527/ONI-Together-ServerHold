@@ -21,10 +21,11 @@ internal static class Protocol37LiveWorldSwapTests
         ("P37 LiveSwap: LiveWorldSwapRules.AllocateUniqueNetId is deterministic, non-zero, and collision-free", AllocateUniqueNetIdCollisionFree),
         ("P37 LiveSwap: LiveWorldSwapPayload binary + zlib round-trip preserves all slices and entity groups", LiveSwapPayloadRoundTrip),
         ("P37 LiveSwap: ExtractSimSaveRect extracts exact sub-world Main, Disease, and Backwall tiles", ExtractSimSaveRectAccuracy),
-        ("P37 LiveSwap: ExtractTargetWorldForLiveSwap deduplicates InstanceIDs + NetIds (incl. inline Storage/Rail), remaps proxies/suits, and enforces spawn order", ExtractTargetWorldDedupAndOrder),
+        ("P37 LiveSwap: ExtractTargetWorldForLiveSwap keeps InstanceIDs, deduplicates NetIds (incl. inline Storage/Rail), and enforces spawn order", ExtractTargetWorldDedupAndOrder),
         ("P39 LiveSwap: CollectPayloadInstanceIds + PlanClientKPrefabIdRelocations relocates colliding client IDs above both spaces while keeping payload unmodified", PlanClientKPrefabIdRelocationsLeavesPayloadUnmodified),
         ("P39 LiveSwap: WorldRect.IntersectsChunk accurately detects interior, straddling, and off-world reconciliation chunks", WorldRectIntersectsChunkBoundaries),
         ("P39 LiveSwap: SuitPhantomGuard.ShouldRunCheck pauses phantom suit stripping during swap and post-swap grace window", SuitPhantomGuardRespectsSwapGrace),
+        ("P39 Logic: LogicPropagationRules preserves force-send for paused rebuilds and uninitialized networks", LogicPropagationRulesPreserveInitialZero),
     };
 
     private static void SpeedSeedDoesNotDragTeammates()
@@ -122,16 +123,17 @@ internal static class Protocol37LiveWorldSwapTests
 
     private static void LiveSwapEligibilityRules()
     {
-        AssertTrue(LiveWorldSwapRules.CanUseLiveSwap(true, false, false, true, false, out string rOk) && rOk == "");
-        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(false, false, false, true, false, out string rNonHome));
+        // Order: home world, module interior, cross-world conflicts, rocket on the planet, enabled, busy.
+        AssertTrue(LiveWorldSwapRules.CanUseLiveSwap(true, false, false, false, true, false, out string rOk) && rOk == "");
+        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(false, false, false, false, true, false, out string rNonHome));
         AssertEqual("not-home-world", rNonHome);
-        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(true, true, false, true, false, out string rRocket));
+        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(true, true, false, false, true, false, out string rRocket));
         AssertEqual("rocket-interior", rRocket);
-        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(true, false, true, true, false, out string rConflict));
+        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(true, false, true, false, true, false, out string rConflict));
         AssertEqual("cross-world-conflict", rConflict);
-        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(true, false, false, false, false, out string rDisabled));
+        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(true, false, false, false, false, false, out string rDisabled));
         AssertEqual("live-swap-disabled", rDisabled);
-        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(true, false, false, true, true, out string rBusy));
+        AssertFalse(LiveWorldSwapRules.CanUseLiveSwap(true, false, false, false, true, true, out string rBusy));
         AssertEqual("operation-in-progress", rBusy);
     }
 
@@ -372,21 +374,22 @@ internal static class Protocol37LiveWorldSwapTests
         AssertEqual("StickerBomb", extract.EntityGroups[4].PrefabTag);
         AssertEqual("TileUnderConstruction", extract.EntityGroups[5].PrefabTag);
 
-        // Verify dupe InstanceID 500 was remapped AND proxy target_instance_id followed the remap!
-        AssertTrue(extract.RemappedInstanceIds.TryGetValue(500, out int mappedDupeId) && mappedDupeId > 500);
-        AssertTrue(extract.EntityGroups[1].Records[0].TryReadKPrefabInstanceId(out int actualDupeId) && actualDupeId == mappedDupeId);
-        AssertTrue(extract.EntityGroups[2].Records[0].TryReadMinionProxyTargetId(out int actualProxyTarget) && actualProxyTarget == mappedDupeId);
+        // The dupe keeps InstanceID 500 although a W0 battery has it too, and its proxy still means it: every machine moves its own
+        // live battery to a new id before the payload spawns (PlanClientKPrefabIdRelocations).
+        AssertFalse(extract.RemappedInstanceIds.ContainsKey(500));
+        AssertTrue(extract.EntityGroups[1].Records[0].TryReadKPrefabInstanceId(out int actualDupeId) && actualDupeId == 500);
+        AssertTrue(extract.EntityGroups[2].Records[0].TryReadMinionProxyTargetId(out int actualProxyTarget) && actualProxyTarget == 500);
 
         // Verify colliding NetIds (88888 on dupe, 20003 on Tile from extraUsedNetIds) and zero NetId (0 on proxy) were ALL canonicalized to non-zero unique IDs!
         AssertTrue(extract.EntityGroups[0].Records[0].TryReadNetworkIdentityNetId(out int tileNid) && tileNid != 0 && tileNid != 20003);
         AssertTrue(extract.EntityGroups[1].Records[0].TryReadNetworkIdentityNetId(out int dupeNid) && dupeNid != 0 && dupeNid != 88888);
         AssertTrue(extract.EntityGroups[2].Records[0].TryReadNetworkIdentityNetId(out int proxyNid) && proxyNid != 0);
 
-        // Verify ONLY W4 solid conduit item was extracted AND both its colliding InstanceID (600) & NetId (99999) were deduplicated!
+        // Verify ONLY W4 solid conduit item was extracted, with its InstanceID (600) kept and its colliding NetId (99999) replaced!
         var railItems = SingleWorldSaveSplicer.ReadSolidConduitEntries(extract.SolidConduitEntriesForTarget);
         AssertEqual(1, railItems.Count);
         AssertEqual("IgneousRock", railItems[0].Tag);
-        AssertTrue(railItems[0].Root.TryReadKPrefabInstanceId(out int railId) && railId != 600);
+        AssertTrue(railItems[0].Root.TryReadKPrefabInstanceId(out int railId) && railId == 600);
         AssertTrue(railItems[0].Root.TryReadNetworkIdentityNetId(out int railNid) && railNid != 99999 && railNid != 0);
     }
 
@@ -500,6 +503,74 @@ internal static class Protocol37LiveWorldSwapTests
         AssertTrue(SuitPhantomGuard.ShouldRunCheck(false, now: 136f, inGameSince: 0f, lastAnyHeardAt: 135f, lastSwapCompletedAt: 90f, phantomSeconds: 45f, hostSilencePauseSeconds: 15f));
         // Host silence pauses phantom stripping.
         AssertFalse(SuitPhantomGuard.ShouldRunCheck(false, now: 120f, inGameSince: 0f, lastAnyHeardAt: 100f, lastSwapCompletedAt: -1f, phantomSeconds: 45f, hostSilencePauseSeconds: 15f));
+    }
+
+    private static void LogicPropagationRulesPreserveInitialZero()
+    {
+        const int uninit = -16; // the game's LogicCircuitNetwork.UNINITIALIZED_LOGIC_STATE, the mark the pause patch writes
+        const int reset = -1;   // what LogicCircuitNetwork.Reset writes: not the mark
+        // A network marked while its planet was paused MUST force-send on a regular (non-force) tick after unpause,
+        // otherwise UpdateLogicValue() overwrites the mark with 0 and suppresses the initial 0 to LiquidVent / Aquatuner.
+        AssertTrue(LogicPropagationRules.ShouldForceSend(requestedForce: false, previousValueBeforeUpdate: uninit, uninitializedValue: uninit));
+        AssertTrue(LogicPropagationRules.ShouldForceSend(requestedForce: true, previousValueBeforeUpdate: 0, uninitializedValue: uninit));
+        AssertFalse(LogicPropagationRules.ShouldForceSend(requestedForce: false, previousValueBeforeUpdate: 0, uninitializedValue: uninit));
+        AssertFalse(LogicPropagationRules.ShouldForceSend(requestedForce: false, previousValueBeforeUpdate: 1, uninitializedValue: uninit));
+        AssertFalse(LogicPropagationRules.ShouldForceSend(requestedForce: false, previousValueBeforeUpdate: reset, uninitializedValue: uninit));
+
+        AssertTrue(LogicPropagationRules.ShouldPreserveForceForPaused(requestedForce: true));
+        AssertFalse(LogicPropagationRules.ShouldPreserveForceForPaused(requestedForce: false));
+
+        // Scoped bypass runs ONLY the target world even while it is paused.
+        AssertTrue(LogicPropagationRules.ShouldRunNetwork(onlyWorldId: 0, networkWorldId: 0, isNetworkPaused: true));
+        AssertFalse(LogicPropagationRules.ShouldRunNetwork(onlyWorldId: 0, networkWorldId: 4, isNetworkPaused: false));
+        AssertFalse(LogicPropagationRules.ShouldRunNetwork(onlyWorldId: 0, networkWorldId: -1, isNetworkPaused: false));
+        AssertTrue(LogicPropagationRules.ShouldRunNetwork(onlyWorldId: -1, networkWorldId: 4, isNetworkPaused: false));
+        AssertFalse(LogicPropagationRules.ShouldRunNetwork(onlyWorldId: -1, networkWorldId: 0, isNetworkPaused: true));
+
+        // The mod keeps handling the ticks after the LAST paused planet resumed until every mark has been sent.
+        AssertFalse(LogicPropagationRules.ShouldTakeOver(onlyWorldId: -1, anyPausedWorld: false, pendingForce: false));
+        AssertTrue(LogicPropagationRules.ShouldTakeOver(onlyWorldId: -1, anyPausedWorld: true, pendingForce: false));
+        AssertTrue(LogicPropagationRules.ShouldTakeOver(onlyWorldId: -1, anyPausedWorld: false, pendingForce: true));
+        AssertTrue(LogicPropagationRules.ShouldTakeOver(onlyWorldId: 0, anyPausedWorld: false, pendingForce: false));
+        AssertEqual(0, ReplayMarkedNetwork(uninit, markOnRebuild: true, ticksAfterResume: 1));
+        AssertEqual(-1, ReplayMarkedNetwork(uninit, markOnRebuild: false, ticksAfterResume: 1));
+    }
+
+    /// <summary>
+    /// One network whose computed value is 0, rebuilt (forced tick) while its planet, the only paused one, is paused; then
+    /// the planet resumes. Returns the value its receiver got, or -1 when it never got one.
+    /// </summary>
+    private static int ReplayMarkedNetwork(int uninit, bool markOnRebuild, int ticksAfterResume)
+    {
+        int previous = -1, output = 0, received = -1;
+        bool pending = false;
+        void Tick(bool force, bool worldPaused)
+        {
+            if (!LogicPropagationRules.ShouldTakeOver(-1, worldPaused, pending))
+            {
+                previous = output; // vanilla: UpdateLogicValue, then SendLogicEvents without knowing the mark
+                output = 0;
+                if (output != previous || force) received = output;
+                return;
+            }
+            if (!LogicPropagationRules.ShouldRunNetwork(-1, 0, worldPaused))
+            {
+                if (markOnRebuild && LogicPropagationRules.ShouldPreserveForceForPaused(force)) previous = uninit;
+                pending = previous == uninit;
+                return;
+            }
+            bool send = LogicPropagationRules.ShouldForceSend(force, previous, uninit);
+            previous = output;
+            output = 0;
+            pending = previous == uninit;
+            if (output != previous || send) received = output;
+        }
+
+        Tick(force: true, worldPaused: true);
+        Tick(force: false, worldPaused: true);
+        for (int i = 0; i < ticksAfterResume; i++)
+            Tick(force: false, worldPaused: false);
+        return received;
     }
 
     private static SaveLoadRootRecord MakeRecord(string tag, float x, float y, int instanceId, int netId)

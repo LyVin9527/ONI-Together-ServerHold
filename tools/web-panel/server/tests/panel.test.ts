@@ -14,6 +14,7 @@ import { normalizeSnapshotList } from '../src/bridgeClient.js';
 import { hashPassword, verifyPassword } from '../src/config.js';
 import { SaveDatabase } from '../src/db.js';
 import { normalizeRawLogLines } from '../src/logNormalizer.js';
+import { mergeInGameOps } from '../src/supervisor.js';
 import {
   buildSyntheticOniSaveBuffer,
   parseOniSaveHeaderFromBuffer,
@@ -397,6 +398,16 @@ describe('Unit: ZIP path traversal & player_key.txt stripping', () => {
       fs.existsSync(path.join(outDir, 'SafeColony', 'oni_together_checkpoints', 'player_key.txt')),
       false,
     );
+  });
+});
+
+describe('Unit: OP list changed in the game', () => {
+  it('keeps what /op added or removed, and what was edited in the panel meanwhile', () => {
+    assert.deepEqual(mergeInGameOps(['a'], ['a'], ['a', 'b']), ['a', 'b']); // /op add b
+    assert.deepEqual(mergeInGameOps(['a', 'b'], ['a', 'b'], ['b']), ['b']); // /op remove a
+    assert.deepEqual(mergeInGameOps([], ['a'], ['a']), []); // removed in the panel: does not come back
+    assert.deepEqual(mergeInGameOps(['a', 'c'], ['a'], ['a', 'b']), ['a', 'c', 'b']); // added on both sides
+    assert.deepEqual(mergeInGameOps(['a'], ['a'], ['a']), ['a']);
   });
 });
 
@@ -1115,12 +1126,21 @@ describe('Integration: Full-Site Auth, Import/Backup, Mock Bridge, WS & Diagnost
     });
     assert.equal(startARes.status, 200);
 
+    // The game writes what /op changes into its settings file only. An OP removed after a refused start of B stays removed.
+    const gameSettings = path.join(panel.getConfig().serverRunHome, 'dedicated_server.json');
+    const opsOfA = () => panel.saveLibrary.getSaveMeta(imported.save.id)?.serverSettings?.adminPlayerKeys ?? [];
+    const opsBefore = opsOfA();
+    const setOpsInGame = (keys: string[]) =>
+      fs.writeFileSync(gameSettings, JSON.stringify({ ...JSON.parse(fs.readFileSync(gameSettings, 'utf8')), AdminPlayerKeys: keys }));
+    setOpsInGame([...opsBefore, 'steam:1', 'steam:2']);
+
     const conflictStartB = await fetch(`${baseUrl}/api/saves/${rawImported.save.id}/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookie2 },
       body: JSON.stringify({ switchIfRunning: false }),
     });
     assert.equal(conflictStartB.status, 409);
+    setOpsInGame([...opsBefore, 'steam:2']);
 
     const conflictDeleteA = await fetch(`${baseUrl}/api/saves/${imported.save.id}`, {
       method: 'DELETE',
@@ -1134,6 +1154,7 @@ describe('Integration: Full-Site Auth, Import/Backup, Mock Bridge, WS & Diagnost
       body: JSON.stringify({ switchIfRunning: true }),
     });
     assert.equal(switchToB.status, 200);
+    assert.deepEqual(opsOfA(), [...opsBefore, 'steam:2']);
     const switchJson = (await switchToB.json()) as { status: { activeSaveId: string; mode: string } };
     assert.equal(switchJson.status.activeSaveId, rawImported.save.id);
     assert.equal(switchJson.status.mode, 'running');

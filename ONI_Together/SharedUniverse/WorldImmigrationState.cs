@@ -268,6 +268,21 @@ namespace ONI_Together.SharedUniverse
 			return true;
 		}
 
+		/// <summary>
+		/// A live world rollback puts this home's printing pod back to the checkpoint. The values go into the model: the saved
+		/// lists above are only read on a load and rewritten from the model on every save. The cards locked for the replaced
+		/// printables are dropped, and the start world is mirrored into vanilla's global fields as after every other change.
+		/// </summary>
+		internal void RestoreRolledBackWorld(int worldId, float timeRemaining, bool available, int printIndex)
+		{
+			if (!IsPerWorld)
+				return;
+			Model.Set(worldId, timeRemaining, available, printIndex);
+			ONI_Together.Patches.GamePatches.ImmigrantScreenPatch.ClearOptionsLock(worldId);
+			if (IsAuthority && worldId == StartWorldId)
+				Mirror();
+		}
+
 		public bool Participates(int worldId)
 		{
 			return ImmigrationRules.Participates(worldId, SharedUniverseState.Instance?.Model.Claims, StartWorldId, SharedUniverseSettings.IsDedicatedServer);
