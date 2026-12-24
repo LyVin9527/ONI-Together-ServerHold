@@ -17,6 +17,7 @@ static class SimEdgePhase1Tests
         ("sim-edge: remainder timer reports 30 Hz at 31 fps where clearing gave 15.5 Hz", RemainderTimerKeepsRate),
         ("sim-edge: OxySync wheel advances by elapsed intervals, capped per frame", TickAccumulatorSteps),
         ("sim-edge: client flush state flushes once per pending apply and counts skips", ClientFlushStateFlow),
+        ("sim-edge: temperatures share calls without postponing viewport cells or starving", ThermalFlushTiming),
         ("sim-edge: logic digest is order-sensitive and stable", LogicDigestStable),
         ("sim-edge: unreliable packets shrink below the chunking line", PacketSplitterShrinks),
         ("sim-edge: latency ring samples ~1/16, overwrites oldest, and round-trips its text dump", LatencyRingDump),
@@ -177,6 +178,35 @@ static class SimEdgePhase1Tests
         True(acc < interval);
         Equal(0, TickAccumulator.Consume(ref acc, 0.0, interval, 3));
         Equal(0, TickAccumulator.Consume(ref acc, 0.01, 0.0, 3));
+    }
+
+    static void ThermalFlushTiming()
+    {
+        var s = new ClientFlushState();
+        s.MarkTemperatures(4, 1);
+        s.MarkTemperatures(8, 1.3);
+        False(s.Due(1.39));
+        True(s.Due(1.4));
+        s.OnNativeCall();
+        True(s.Due(1.41));
+        s.OnNativeCall();
+        False(s.Pending);
+
+        s.MarkTemperatures(3, 2);
+        s.MarkApplied(1);
+        True(s.Due(2));
+        s.OnNativeCall();
+        s.MarkTemperatures(1, 2.01);
+        True(s.Due(2.01));
+        s.OnNativeCall();
+        False(s.Due(2.02));
+        True(s.Pending);
+        s.OnNativeCall();
+        False(s.Pending);
+        s.MarkApplied(1);
+        s.Reset();
+        s.MarkTemperatures(1, 4);
+        False(s.Due(4));
     }
 
     static void ClientFlushStateFlow()

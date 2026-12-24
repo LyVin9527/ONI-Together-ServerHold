@@ -376,6 +376,20 @@ namespace ONI_Together.Patches.World
 			private static bool Prefix() => !IsClientInSession();
 		}
 
+		// Only suppress the state machine's toggle callbacks. The host snapshot and OnStop call the
+		// Instance methods directly, even when the client is still playing the pre-animation.
+		[HarmonyPatch(typeof(UnderwaterVentDrill), "CreateProgressBar", new[] { typeof(UnderwaterVentDrill.Instance) })]
+		internal static class UnderwaterVentDrill_CreateBar_ClientPatch
+		{
+			private static bool Prefix() => !IsClientInSession();
+		}
+
+		[HarmonyPatch(typeof(UnderwaterVentDrill), "ClearProgressBar", new[] { typeof(UnderwaterVentDrill.Instance) })]
+		internal static class UnderwaterVentDrill_ClearBar_ClientPatch
+		{
+			private static bool Prefix() => !IsClientInSession();
+		}
+
 		[HarmonyPatch(typeof(UnderwaterVentDrill.Instance), nameof(UnderwaterVentDrill.Instance.DrillUpdate), new[] { typeof(float) })]
 		internal static class UnderwaterVentDrill_DrillUpdate_ClientPatch
 		{

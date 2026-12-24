@@ -13,59 +13,66 @@ namespace ONI_Together.Networking
 
 	internal static class RemoteProgressRegistry
 	{
-		private static readonly Dictionary<RemoteProgressKey, RemoteProgressSample> _states = new();
+		private static readonly Dictionary<RemoteProgressKey, List<(Workable Target, RemoteProgressSample Sample)>> _states = new();
 
 		private static bool IsGloballyPaused()
 		{
 			return Time.timeScale <= 0.0001f || (SpeedControlScreen.Instance != null && SpeedControlScreen.Instance.IsPaused);
 		}
 
-		public static void SetProgress(int netId, RemoteProgressKind kind, float percentComplete, bool showProgressBar, float workTimeRemaining, float workTimeTotal)
+		public static void SetProgress(int netId, RemoteProgressKind kind, float percentComplete, bool showProgressBar, float workTimeRemaining, float workTimeTotal, Workable target = null)
 		{
 			using var _ = Profiler.Scope();
 
 			var key = new RemoteProgressKey(netId, (int)kind);
 
-			float now = Time.time;
-			bool hasExisting = _states.TryGetValue(key, out var existing);
-			_states[key] = RemoteProgressInterpolator.RecordSample(
-				hasExisting,
-				existing,
-				now,
-				percentComplete,
-				showProgressBar,
-				workTimeRemaining,
-				workTimeTotal);
+			if (!_states.TryGetValue(key, out var entries))
+				_states[key] = entries = new();
+			int index = Find(entries, target);
+			var sample = RemoteProgressInterpolator.RecordSample(
+				index >= 0, index < 0 ? default : entries[index].Sample, Time.time,
+				percentComplete, showProgressBar, workTimeRemaining, workTimeTotal);
+			if (index < 0)
+				entries.Add((target, sample));
+			else
+				entries[index] = (target, sample);
 		}
 
-		public static bool TryGetState(int netId, RemoteProgressKind kind, out RemoteProgressSample state, bool isTargetWorldPaused = false)
+		// One building can have several independent workable bars. A null target is the fabricator order.
+		private static int Find(List<(Workable Target, RemoteProgressSample Sample)> entries, Workable target)
+		{
+			for (int i = 0; i < entries.Count; i++)
+				if (ReferenceEquals(entries[i].Target, target)) return i;
+			return -1;
+		}
+
+		private static bool TryGetState(int netId, RemoteProgressKind kind, out RemoteProgressSample state, bool isTargetWorldPaused, Workable target)
 		{
 			using var _ = Profiler.Scope();
 
 			var key = new RemoteProgressKey(netId, (int)kind);
 
-			if (!_states.TryGetValue(key, out state))
-			{
-				return false;
-			}
-
+			state = default;
+			if (!_states.TryGetValue(key, out var entries)) return false;
+			int index = Find(entries, target);
+			if (index < 0) return false;
+			state = entries[index].Sample;
 			if (!RemoteProgressInterpolator.IsExpired(in state, Time.time, IsGloballyPaused(), isTargetWorldPaused))
-			{
 				return true;
-			}
 
-			_states.Remove(key);
-			HideTarget(netId, kind);
+			entries.RemoveAt(index);
+			if (entries.Count == 0) _states.Remove(key);
+			HideTarget(netId, kind, target);
 			state = default;
 			return false;
 		}
 
-		public static bool TryGetPercent(int netId, RemoteProgressKind kind, out float percentComplete, bool isTargetWorldPaused = false)
+		public static bool TryGetPercent(int netId, RemoteProgressKind kind, out float percentComplete, bool isTargetWorldPaused = false, Workable target = null)
 		{
 			using var _ = Profiler.Scope();
 
 			bool globalPaused = IsGloballyPaused();
-			if (TryGetState(netId, kind, out var state, isTargetWorldPaused))
+			if (TryGetState(netId, kind, out var state, isTargetWorldPaused, target))
 			{
 				percentComplete = RemoteProgressInterpolator.EvaluatePercent(in state, Time.time, globalPaused, isTargetWorldPaused);
 				return true;
@@ -73,6 +80,15 @@ namespace ONI_Together.Networking
 
 			percentComplete = 0f;
 			return false;
+		}
+
+		public static void ClearWorkable(int netId, Workable target)
+		{
+			var key = new RemoteProgressKey(netId, (int)RemoteProgressKind.WorkablePercent);
+			if (!_states.TryGetValue(key, out var entries)) return;
+			int index = Find(entries, target);
+			if (index >= 0) entries.RemoveAt(index);
+			if (entries.Count == 0) _states.Remove(key);
 		}
 
 		public static void Clear(int netId, RemoteProgressKind? kind = null, bool hideTarget = true)
@@ -102,42 +118,23 @@ namespace ONI_Together.Networking
 
 			var key = new RemoteProgressKey(netId, (int)kind);
 
-			if (!_states.Remove(key))
-			{
-				return;
-			}
-
+			if (!_states.TryGetValue(key, out var entries)) return;
+			_states.Remove(key);
 			if (hideTarget)
-			{
-				HideTarget(netId, kind);
-			}
+				foreach (var entry in entries)
+					HideTarget(netId, kind, entry.Target);
 		}
 
-		private static void HideTarget(int netId, RemoteProgressKind kind)
+		private static void HideTarget(int netId, RemoteProgressKind kind, Workable target)
 		{
-			using var _ = Profiler.Scope();
-
-			if (!NetworkIdentityRegistry.TryGet(netId, out var identity) || identity == null || identity.gameObject.IsNullOrDestroyed())
+			if (kind == RemoteProgressKind.WorkablePercent)
 			{
-				return;
+				if (target != null && !target.IsNullOrDestroyed())
+					target.ShowProgressBar(false);
 			}
-
-			switch (kind)
-			{
-				case RemoteProgressKind.WorkablePercent:
-					if (identity.TryGetComponent<Workable>(out var workable) && !workable.IsNullOrDestroyed())
-					{
-						workable.ShowProgressBar(false);
-					}
-					break;
-
-				case RemoteProgressKind.ComplexFabricatorOrder:
-					if (identity.TryGetComponent<ComplexFabricator>(out var fabricator) && !fabricator.IsNullOrDestroyed())
-					{
-						fabricator.ShowProgressBar(false);
-					}
-					break;
-			}
+			else if (NetworkIdentityRegistry.TryGetComponent<ComplexFabricator>(netId, out var fabricator)
+				&& fabricator != null && !fabricator.IsNullOrDestroyed())
+				fabricator.ShowProgressBar(false);
 		}
 	}
 }

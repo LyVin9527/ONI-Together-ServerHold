@@ -47,6 +47,8 @@ namespace ONI_Together.Patches.GamePatches
             ONI_Together.Commands.CommandHost.ResetOnLevelLoad();
             ChunkedPacket.Clear();
             DuplicantChoreBroadcaster.Clear();
+            BuildingErrandsClient.Close();
+            BuildingErrandsHost.ResetOnLevelLoad();
             NotificationPacket.ResetOnLevelLoad();
             ScheduleUi.Reset();
             TableOwnerUi.Reset();

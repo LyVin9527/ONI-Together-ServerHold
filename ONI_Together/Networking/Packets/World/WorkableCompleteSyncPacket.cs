@@ -40,6 +40,7 @@ namespace ONI_Together.Networking.Packets.World
 		MissionControl = 27,
 		MissionControlCluster = 28,
 		FossilBitsMarked = 29,
+		Studyable = 30,
 	}
 
 	/// <summary>
@@ -159,6 +160,7 @@ namespace ONI_Together.Networking.Packets.World
 		{
 			switch (kind)
 			{
+				case WorkableCompleteKind.Studyable: return go.GetComponent<Studyable>() != null;
 				case WorkableCompleteKind.Disinfectable: return go.GetComponent<Disinfectable>() != null;
 				case WorkableCompleteKind.AutoDisinfectable: return go.GetComponent<AutoDisinfectable>() != null;
 				case WorkableCompleteKind.DropAllWorkable: return go.GetComponent<DropAllWorkable>() != null;
@@ -208,6 +210,22 @@ namespace ONI_Together.Networking.Packets.World
 		{
 			switch (Kind)
 			{
+				case WorkableCompleteKind.Studyable:
+					if (go.TryGetComponent<Studyable>(out var studyable) && studyable != null && !studyable.Studied)
+					{
+						studyable.studied = true;
+						studyable.markedForStudy = false;
+						studyable.CancelChore();
+						RemoteProgressRegistry.ClearWorkable(NetId, studyable);
+						studyable.ShowProgressBar(false);
+						studyable.Refresh();
+						studyable.Trigger((int)GameHashes.StudyComplete);
+						if (go.TryGetComponent<Geyser>(out var geyser) && geyser != null)
+							geyser.RefreshGeotunerFeedback();
+						ONI_Together.Patches.World.SideScreen.SideScreenRefresh.Request(go);
+					}
+					break;
+
 				case WorkableCompleteKind.Disinfectable:
 					if (go.TryGetComponent<Disinfectable>(out var dis) && dis != null)
 					{

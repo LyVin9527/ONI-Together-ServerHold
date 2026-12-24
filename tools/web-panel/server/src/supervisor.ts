@@ -80,7 +80,7 @@ export class ServerSupervisor {
   private startedAt: string | null = null;
   private bridgeReachable = false;
   private bridgeState: string | null = null;
-  private protocolVersion = 39;
+  private protocolVersion = 40;
   private lastError: string | null = null;
 
   private lastBridgeLogSeq = 0;
@@ -127,7 +127,7 @@ export class ServerSupervisor {
     this.spawnFn = opts.spawnProcess ?? spawn;
     this.bridgeBaseUrlOverride = opts.bridgeBaseUrlOverride;
 
-    this.protocolVersion = this.getConfig().protocolVersion || 39;
+    this.protocolVersion = this.getConfig().protocolVersion || 40;
     this.bridge = new EngineBridgeClient(() => {
       const cfg = this.getConfig();
       return {

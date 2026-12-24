@@ -13,6 +13,32 @@ namespace ONI_Together.Patches.World
 	/// </summary>
 	internal static class WorkableCompletePatches
 	{
+		[HarmonyPatch(typeof(Studyable), "OnCompleteWork", new[] { typeof(WorkerBase) })]
+		internal static class Studyable_Complete
+		{
+			// Never replay the host's random databank drop on a client.
+			static bool Prefix() => !MultiplayerSession.IsClientOrLoadingMultiplayer;
+
+			static void Postfix(Studyable __instance)
+			{
+				if (__instance != null && __instance.Studied)
+					WorkableCompleteSyncPacket.Broadcast(__instance.gameObject, WorkableCompleteKind.Studyable);
+			}
+		}
+
+		// U60 instant build completes in ToggleStudyChore, bypassing OnCompleteWork.
+		[HarmonyPatch(typeof(Studyable), "ToggleStudyChore")]
+		internal static class Studyable_InstantComplete
+		{
+			static void Prefix(Studyable __instance, out bool __state) => __state = __instance.Studied;
+
+			static void Postfix(Studyable __instance, bool __state)
+			{
+				if (!__state && __instance != null && __instance.Studied)
+					WorkableCompleteSyncPacket.Broadcast(__instance.gameObject, WorkableCompleteKind.Studyable);
+			}
+		}
+
 		[HarmonyPatch(typeof(Disinfectable), "OnCompleteWork")]
 		internal static class Disinfectable_OnCompleteWork_Patch
 		{

@@ -213,9 +213,10 @@ namespace ONI_Together.Networking.OxySync.Components
             _waterMeterPercent = coolant ? coolant.Mass / 90f : 0f;
 
             PrimaryElement activeFuel = _reactor.GetActiveFuel();
-            _temperaturePercent = activeFuel != null
-                ? Mathf.Clamp01(activeFuel.Temperature / 3000f) / Reactor.meterFrameScaleHack
-                : 0f;
+            // U60 consumes the fuel on entry and keeps the meter at its last (hot) frame.
+            _temperaturePercent = (_smi.IsInsideState(sm.meltdown) || _smi.IsInsideState(sm.dead))
+                ? 1f / Reactor.meterFrameScaleHack
+                : activeFuel != null ? Mathf.Clamp01(activeFuel.Temperature / 3000f) / Reactor.meterFrameScaleHack : 0f;
 
             if (_supplyDirty || _reactionDirty || _wasteDirty)
             {

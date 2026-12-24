@@ -83,7 +83,7 @@ namespace ONI_Together.Networking.Synchronization
     /// on the client turns it off; stats in "simprobe"). Gate G1 on 188
     /// showed native frames are double-buffered: a cell handed to SimMessages reaches the Grid with the data of the second
     /// native call after it, i.e. up to two native steps (400 ms at 1x) later. The flush runs the missing calls as 0 s
-    /// frames at the end of the frame (cheap: no physics), but never on a frame that just started a native step, whose
+    /// frames at the end of the frame (no physics, but full-grid copies), but never on a frame that just started a native step, whose
     /// in-flight frame a 0 s call would wait for (G4: one flush on such frames cost up to 16-21 ms).
     /// </summary>
     internal static class ClientSimFlush
@@ -120,6 +120,8 @@ namespace ONI_Together.Networking.Synchronization
         /// <summary>Host cells were handed to SimMessages (WorldUpdatePacket, chunk resync).</summary>
         public static void MarkApplied(int cells) => State.MarkApplied(cells);
 
+        public static void MarkTemperatures(int count) => State.MarkTemperatures(count, MonotonicClock.Seconds);
+
         internal static void OnNativeCall(bool step)
         {
             int frame = Time.frameCount;
@@ -133,7 +135,8 @@ namespace ONI_Together.Networking.Synchronization
         /// <summary>SimEdgeBehaviour.LateUpdate: after every Update of the frame, so after this frame's packets.</summary>
         internal static void LateTick()
         {
-            if (!State.Pending)
+            // Let the game's own native calls absorb the 1 Hz stream. Mode 2 remains immediate for diagnostics.
+            if (!State.Pending || (Mode == 1 && !State.Due(MonotonicClock.Seconds)))
                 return;
             if (Enabled)
             {

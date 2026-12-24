@@ -2,6 +2,7 @@ using HarmonyLib;
 using ONI_Together.DebugTools;
 using ONI_Together.Networking;
 using ONI_Together.Networking.Packets.World;
+using ONI_Together.Patches.KleiPatches;
 using Shared.Profiling;
 using System.Collections.Generic;
 using System.Reflection;
@@ -38,6 +39,43 @@ namespace ONI_Together.Patches.World.SideScreen
 			var m_TargetMethod = AccessTools.Method("Door, Assembly-CSharp:QueueStateChange");
 			var m_Postfix = AccessTools.Method(typeof(Door_QueueStateChange_Patch), "Postfix");
 			MultiplayerMod.Harmony.Patch(m_TargetMethod, null, new HarmonyMethod(m_Postfix));
+		}
+	}
+
+	/// <summary>
+	/// U60 replays the current clip at zero, then restores its position. Keep both Play and
+	/// its nested Queue local until the final position is available.
+	/// </summary>
+	internal static class Door_UpdateDoorSpeed_Patch
+	{
+		private static void Prefix(Door __instance, out bool __state)
+		{
+			__state = MultiplayerSession.IsHostInSession && MultiplayerSession.HasRemotePlayers
+				&& __instance.animController != null;
+			if (__state) KAnimControllerBase_Patches.EnterScope(__instance.animController);
+		}
+
+		private static void Postfix(Door __instance, bool __state)
+		{
+			if (!__state) return;
+			try { KAnimControllerBase_Patches.SendDoorSpeedSnapshot(__instance.animController); }
+			catch (System.Exception ex) { DebugConsole.LogWarning($"[Door.UpdateDoorSpeed] {ex.Message}"); }
+		}
+
+		private static void Finalizer(bool __state)
+		{
+			if (__state) KAnimControllerBase_Patches.ExitScope();
+		}
+
+		public static void ExecutePatch()
+		{
+			var target = AccessTools.Method("Door, Assembly-CSharp:UpdateDoorSpeed", new[] { typeof(bool) });
+			var patch = typeof(Door_UpdateDoorSpeed_Patch);
+			if (target != null)
+				MultiplayerMod.Harmony.Patch(target,
+					prefix: new HarmonyMethod(AccessTools.Method(patch, nameof(Prefix))),
+					postfix: new HarmonyMethod(AccessTools.Method(patch, nameof(Postfix))),
+					finalizer: new HarmonyMethod(AccessTools.Method(patch, nameof(Finalizer))));
 		}
 	}
 

@@ -246,7 +246,10 @@ namespace ONI_Together.Networking
 		//   ConduitContentsPacket gains a header before the compact body (ConduitTickHeader: flags tick edge / liquid / host
 		//   freeze, then tick sequence + elapsedTime remainder on a tick edge; 1 or 3 B). Clients freeze gas/liquid pipes and
 		//   re-phase on the host's ticks; header-only packets are tick-edge pulses.
-		public const int CurrentProtocolVersion = 39;
+		// 40 (2026-12-24): WorkableCompleteKind.Studyable (30) replaces inferred completion.
+		// BuildingErrandsSubscribePacket and BuildingErrandsPacket add on-demand, host-ranked
+		// building errands and change the auto-registered packet fingerprint. Both peers must upgrade.
+		public const int CurrentProtocolVersion = 40;
 
 		private static int? _packetFingerprint;
 		private static string _modVersion;

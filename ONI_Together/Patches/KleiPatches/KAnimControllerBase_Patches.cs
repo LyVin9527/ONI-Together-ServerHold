@@ -55,7 +55,7 @@ namespace ONI_Together.Patches.KleiPatches
 			return false;
 		}
 
-		private static bool EnterScope(KAnimControllerBase instance)
+		internal static bool EnterScope(KAnimControllerBase instance)
 		{
 			bool nested = InScope(instance);
 			if (_scopeDepth < _scope.Length)
@@ -64,7 +64,7 @@ namespace ONI_Together.Patches.KleiPatches
 			return nested;
 		}
 
-		private static void ExitScope()
+		internal static void ExitScope()
 		{
 			if (_scopeDepth <= 0)
 				return;
@@ -155,7 +155,20 @@ namespace ONI_Together.Patches.KleiPatches
 			if (current.hash == 0)
 				return;
 			// playSpeed already includes the PlaySpeedMultiplier (KAnimControllerBase.StartQueuedAnim).
-			PacketSender.SendToPlayer(playerId, new PlayAnimPacket(identity.NetId, new[] { current }, false, kbac.mode, kbac.playSpeed, kbac.GetElapsedTime()), PacketSendMode.Reliable);
+			var snapshot = new PlayAnimPacket(identity.NetId, new[] { current }, false, AnimReconciliationHelper.SnapshotMode(kbac), kbac.playSpeed, kbac.GetElapsedTime());
+			PacketSender.SendToPlayer(playerId, snapshot, PacketSendMode.Reliable);
+			// StartQueuedAnim already removed the current clip. Pending AnimData still stores raw speed.
+			if (kbac.animQueue == null) return;
+			foreach (var clip in kbac.animQueue)
+			{
+				var tail = new PlayAnimPacket(identity.NetId, new[] { clip.anim }, true, clip.mode,
+					AnimSendRules.EffectiveSpeed(clip.speed, kbac.PlaySpeedMultiplier), clip.timeOffset)
+				{
+					TimeStamp = snapshot.TimeStamp
+				};
+				PacketSender.SendToPlayer(playerId, tail, PacketSendMode.Reliable);
+				NetPerf.RecordAnimSend(go, AnimSendKind.Queue, 1, 37);
+			}
 			NetPerf.RecordAnimSend(go, AnimSendKind.Snapshot, 1, 37);
 		}
 
@@ -179,6 +192,18 @@ namespace ONI_Together.Patches.KleiPatches
 				return false;
 			}
 			return true;
+		}
+
+		internal static void SendDoorSpeedSnapshot(KAnimControllerBase controller)
+		{
+			if (controller == null || controller.CurrentAnim == null ||
+				!TryResolveTarget(controller, out int netId, out bool isDoor) || !isDoor)
+				return;
+			// Play cleared the old queue. This is a position correction even if the last Play matches.
+			PendingClears.Remove(controller);
+			LastPlays.Remove(netId);
+			SendToViewingWorld(controller, new PlayAnimPacket(netId, [controller.currentAnim], false,
+				controller.mode, controller.playSpeed, controller.GetElapsedTime()), viewportFiltered: false);
 		}
 
 		static void SendSingleAnimPacketToClients(KAnimControllerBase __instance, bool queueing, HashedString anim, KAnim.PlayMode mode = KAnim.PlayMode.Once, float speed = 1f, float time_offset = 0f)

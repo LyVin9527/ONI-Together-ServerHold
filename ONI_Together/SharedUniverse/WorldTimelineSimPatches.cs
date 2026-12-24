@@ -942,11 +942,15 @@ namespace ONI_Together.SharedUniverse
 		[HarmonyPatch(typeof(WorldContainer), nameof(WorldContainer.SetParentIdx))]
 		internal static class WorldContainer_SetParentIdx_Patch
 		{
-			private static void Postfix()
+			private static void Prefix(WorldContainer __instance, out int __state) => __state = __instance.ParentWorldId;
+
+			private static void Postfix(WorldContainer __instance, int __state)
 			{
 				LogicCircuitManager_Refresh_Patch.ClearBuffer();
 				// HomeWorldOf now resolves a different policy owner without any change to claims or world count.
 				PlayerDefaultsState.Instance?.InvalidateWorldCache();
+				if (__state != __instance.ParentWorldId)
+					PerPlayerOwnership.NotifyOwnershipChanged();
 			}
 		}
 

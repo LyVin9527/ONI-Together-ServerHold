@@ -115,7 +115,7 @@ namespace ONI_Together.Networking.Components
 				{
 					if (animController != null)
 					{
-						animPlayMode = (int)animController.mode;
+						animPlayMode = (int)ONI_Together.Networking.Components.AnimReconciliationHelper.SnapshotMode(animController);
 						animSpeed = animController.playSpeed;
 					}
 				}

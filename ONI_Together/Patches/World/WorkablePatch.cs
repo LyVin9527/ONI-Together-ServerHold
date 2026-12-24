@@ -27,7 +27,8 @@ namespace ONI_Together.Patches.World
 			}
 
 			bool isWorldPaused = WorldTimelineService.HasAnyPausedWorld && WorldTimelineService.IsGameObjectPaused(target.gameObject);
-			return RemoteProgressRegistry.TryGetPercent(identity.NetId, progressKind, out percentComplete, isWorldPaused);
+			return RemoteProgressRegistry.TryGetPercent(identity.NetId, progressKind, out percentComplete, isWorldPaused,
+				progressKind == RemoteProgressKind.WorkablePercent ? target as Workable : null);
 		}
 
 		[HarmonyPatch(typeof(Workable), nameof(Workable.OnPrefabInit))]

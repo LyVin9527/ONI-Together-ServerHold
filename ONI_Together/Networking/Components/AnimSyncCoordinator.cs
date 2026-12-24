@@ -352,10 +352,8 @@ namespace ONI_Together.Networking.Components
 				default:
 					if (playAnimDriven)
 					{
-						// Keep the key current so the first quiet change afterwards is measured against now.
-						syncState.HasObservedState = true;
-						syncState.LastActivityKey = activityKey;
-						syncState.ConfirmAt = 0;
+						// A culled Play is not a delivered state. Leave the last sent key intact so
+						// a missed transition gets a correction when the reliable stream goes quiet.
 						_skipsPlayAnim++;
 					}
 					break;

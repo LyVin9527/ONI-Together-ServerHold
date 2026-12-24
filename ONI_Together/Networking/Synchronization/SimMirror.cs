@@ -6,30 +6,26 @@ using ONI_Together.DebugTools;
 
 namespace ONI_Together.Networking.Synchronization
 {
-    internal enum SimMirrorMode : byte { Off = 0, B0 = 1, B1 = 2, G5 = 3 }
+    internal enum SimMirrorMode : byte { Off = 0, B0 = 1, B1 = 2 }
 
     /// <summary>
     /// Phase 0 gate experiments for route B (client native physics frozen, the client a mirror of the host). Client only,
-    /// off by default, a test switch for 188 ("synccfg mirror=off|b0|b1|g5:WORLD"), never for play:
+    /// off by default, a test switch for 188 ("synccfg mirror=off|b0|b1"), never for play:
     /// <list type="bullet">
     /// <item>b0: every NewGameFrame with elapsed 0 (all regions kept); C# still steps with 0.2 s;</item>
     /// <item>b1: the real regions replaced by one 1x1 dummy region on a grid cell no world owns, with the real elapsed,
     /// so the native frame is "processed" while real cells only take messages (G3);</item>
-    /// <item>g5:W: the regions of world W with elapsed 0, the others with the real elapsed (G5, per-region elapsed).</item>
     /// </list>
     /// </summary>
     internal static class SimMirror
     {
         public static SimMirrorMode Mode { get; private set; }
-        public static int G5World { get; private set; } = -1;
         public static long Frames;
         public static int DummyCell { get; private set; } = -1;
         private static Game.SimActiveRegion _dummy;
-        private const int NewGameFrameMessageId = -775326397; // SimMessages.NewGameFrame (U60)
 
         public static string Describe() =>
-            Mode == SimMirrorMode.G5 ? "g5:" + G5World.ToString(CultureInfo.InvariantCulture)
-            : Mode == SimMirrorMode.B1 ? "b1:" + DummyKind + "@" + DummyCell.ToString(CultureInfo.InvariantCulture)
+            Mode == SimMirrorMode.B1 ? "b1:" + DummyKind + "@" + DummyCell.ToString(CultureInfo.InvariantCulture)
             : Mode.ToString().ToLowerInvariant();
 
         /// <summary>Returns null on success, otherwise the error text.</summary>
@@ -37,20 +33,18 @@ namespace ONI_Together.Networking.Synchronization
         {
             string v = (value ?? "").Trim().ToLowerInvariant();
             SimMirrorMode mode;
-            int world = -1;
             if (v == "off" || v == "0" || v == "false") mode = SimMirrorMode.Off;
             else if (v == "b0") mode = SimMirrorMode.B0;
             else if (v == "b1") mode = SimMirrorMode.B1;
-            else if (v.StartsWith("g5:", StringComparison.Ordinal) && int.TryParse(v.Substring(3), NumberStyles.Integer, CultureInfo.InvariantCulture, out world) && world >= 0)
-                mode = SimMirrorMode.G5;
+            else if (v.StartsWith("g5:", StringComparison.Ordinal))
+                return "mirror g5 retired: U60 uses only region 0's elapsed time for the entire frame";
             else
-                return $"bad mirror '{value}' (off, b0, b1, g5:WORLD)";
+                return $"bad mirror '{value}' (off, b0, b1)";
             if (mode != SimMirrorMode.Off && MultiplayerSession.IsHost)
                 return "mirror is a client-only test switch (the host stays authoritative)";
             if (mode == SimMirrorMode.B1 && !ResolveDummy())
                 return "mirror b1: no grid cell outside every world and no 2x2 Neutronium block";
             Mode = mode;
-            G5World = world;
             Frames = 0;
             string dummy = mode == SimMirrorMode.B1 ? $" dummy={DummyKind}@{DummyCell}" : "";
             DebugConsole.LogWarning($"[SimMirror] native mirror mode {Describe()}{dummy} (Phase 0 test switch; client physics differ from play)");
@@ -104,7 +98,7 @@ namespace ONI_Together.Networking.Synchronization
             };
         }
 
-        /// <summary>NewGameFrame prefix body; false = the frame was sent here (g5).</summary>
+        /// <summary>Adjust the test frame before vanilla submits it.</summary>
         internal static bool OnNewGameFrame(ref float elapsedSeconds, List<Game.SimActiveRegion> regions)
         {
             if (regions == null || regions.Count == 0 || !MultiplayerSession.IsClient)
@@ -120,38 +114,11 @@ namespace ONI_Together.Networking.Synchronization
                     regions.Clear();
                     regions.Add(_dummy);
                     return true;
-                case SimMirrorMode.G5:
-                    SendPerRegion(elapsedSeconds, regions);
-                    return false;
                 default:
                     return true;
             }
         }
 
-        /// <summary>Vanilla SimMessages.NewGameFrame (U60, same clamps) with elapsed 0 for the regions of <see cref="G5World"/>.</summary>
-        private static unsafe void SendPerRegion(float elapsed, List<Game.SimActiveRegion> regions)
-        {
-            int n = regions.Count;
-            Sim.NewGameFrame* frames = stackalloc Sim.NewGameFrame[n];
-            for (int i = 0; i < n; i++)
-            {
-                var r = regions[i];
-                int minX = MathUtil.Clamp(0, Grid.WidthInCells - 1, r.region.first.x);
-                int minY = MathUtil.Clamp(0, Grid.HeightInCells - 1, r.region.first.y);
-                int maxX = MathUtil.Clamp(0, Grid.WidthInCells, r.region.second.x);
-                int maxY = MathUtil.Clamp(0, Grid.HeightInCells - 1, r.region.second.y);
-                int sample = Grid.XYToCell((minX + maxX) / 2, (minY + maxY) / 2);
-                bool frozen = Grid.IsValidCell(sample) && Grid.WorldIdx[sample] == G5World;
-                frames[i].elapsedSeconds = frozen ? 0f : elapsed;
-                frames[i].minX = minX;
-                frames[i].minY = minY;
-                frames[i].maxX = maxX;
-                frames[i].maxY = maxY;
-                frames[i].currentSunlightIntensity = r.currentSunlightIntensity;
-                frames[i].currentCosmicRadiationIntensity = r.currentCosmicRadiationIntensity;
-            }
-            Sim.SIM_HandleMessage(NewGameFrameMessageId, sizeof(Sim.NewGameFrame) * n, (byte*)frames);
-        }
     }
 
     /// <summary>Runs after WorldTimelineSimPatches' paused-world prefix (Priority.Last), only while a mirror mode is on.</summary>

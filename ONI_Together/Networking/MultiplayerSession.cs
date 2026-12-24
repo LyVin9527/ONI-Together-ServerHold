@@ -184,6 +184,8 @@ namespace ONI_Together.Networking
 			ONI_Together.Networking.Packets.Animation.StandardWorker_WorkingState_Packet.ClearState();
 			ONI_Together.Networking.Packets.Core.ChunkedPacket.Clear();
 			ONI_Together.Networking.Components.DuplicantChoreBroadcaster.Clear();
+			ONI_Together.Networking.Components.BuildingErrandsClient.ResetOnLevelLoad();
+			ONI_Together.Networking.Components.BuildingErrandsHost.ResetOnLevelLoad();
 			PacketSender.ClearBulkQueues();
 			ONI_Together.Misc.World.SaveChunkAssembler.Clear();
 			SaveFileTransferManager.Clear();
@@ -269,6 +271,7 @@ namespace ONI_Together.Networking
 			ONI_Together.Commands.CommandHost.ForgetPlayer(id);
 			ONI_Together.Networking.Packets.Core.ChunkedPacket.ForgetPlayer(id);
 			ONI_Together.Networking.Components.DuplicantChoreBroadcaster.ForgetPlayer(id);
+			ONI_Together.Networking.Components.BuildingErrandsHost.ForgetPlayer(id);
 			ONI_Together.Networking.Synchronization.CellDeltaSyncer.ForgetPlayer(id);
 			ONI_Together.Networking.Components.ConduitFlowSyncer.ForgetPlayer(id);
 			ONI_Together.Networking.Components.SolidConduitSyncer.ForgetPlayer(id);

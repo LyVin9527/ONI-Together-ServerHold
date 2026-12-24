@@ -176,9 +176,13 @@ namespace ONI_Together.Networking.Packets.World
 				workable = identity.gameObject.GetComponent(workableType) as Workable;
 			}
 
-			workable ??= identity.gameObject.GetComponent<Workable>();
+			else
+				workable = identity.gameObject.GetComponent<Workable>();
 			if (workable == null)
 				return false;
+			// An unreliable progress update can arrive after the reliable completion.
+			if (workable is Studyable studyable && studyable.Studied)
+				return true;
 
 			if (WorkTimeTotal > 0f && !float.IsInfinity(WorkTimeTotal) && !float.IsNaN(WorkTimeTotal))
 			{
@@ -186,22 +190,11 @@ namespace ONI_Together.Networking.Packets.World
 				workable.WorkTimeRemaining = Mathf.Clamp(WorkTimeRemaining, 0f, WorkTimeTotal);
 			}
 
-			workable.ShowProgressBar(ShowProgressBar);
 			if (ShowProgressBar)
-			{
-				RemoteProgressRegistry.SetProgress(TargetNetId, ProgressKind, PercentComplete, true, WorkTimeRemaining, WorkTimeTotal);
-			}
+				RemoteProgressRegistry.SetProgress(TargetNetId, ProgressKind, PercentComplete, true, WorkTimeRemaining, WorkTimeTotal, workable);
 			else
-			{
-				RemoteProgressRegistry.Clear(TargetNetId, ProgressKind, hideTarget: false);
-			}
-
-			// Fallback for geyser/POI analysis completion (also covers unmodified P28 hosts when final tick arrives).
-			if (workable is Studyable studyable && !studyable.Studied && PercentComplete >= 0.999f)
-			{
-				ONI_Together.Networking.Packets.World.Handlers.InteractionAndDlcHandler.ApplyStudiedOnClient(studyable);
-			}
-
+				RemoteProgressRegistry.ClearWorkable(TargetNetId, workable);
+			workable.ShowProgressBar(ShowProgressBar);
 			return true;
 		}
 

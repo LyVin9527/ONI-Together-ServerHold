@@ -89,7 +89,7 @@ namespace Shared.Sync
     /// Client 0 s flush decision. Native frames are double-buffered (Phase 0 gate G1 on 188, 2026-12-18): a SimMessage sent
     /// before native call N is processed by the frame that call starts and reaches the Grid with the data call N+1 returns
     /// (<see cref="NativeCallsToGrid"/>). Host cells applied after the last native call of a frame therefore need two more
-    /// calls; the end-of-frame flush makes them (cheap 0 s frames), unless the frame just started a native step.
+    /// calls; the end-of-frame flush supplies missing calls. Even a 0 s frame copies the whole grid.
     /// </summary>
     public sealed class ClientFlushState
     {
@@ -98,6 +98,13 @@ namespace Shared.Sync
 
         private int _callsNeeded;
         private int _appliedCells;
+        // Separate deadlines for queued writes and the frame already in flight. A temperature packet
+        // arriving between the two calls must neither delay the viewport nor inherit its urgency.
+        public const double TemperatureWaitSeconds = 0.4;
+        private double _queuedDue = double.PositiveInfinity;
+        private double _inFlightDue = double.PositiveInfinity;
+
+        public bool Due(double now) => now >= Math.Min(_queuedDue, _inFlightDue);
 
         public bool Pending => _callsNeeded > 0;
         public int PendingCells => _appliedCells;
@@ -108,9 +115,14 @@ namespace Shared.Sync
         public long Consumed { get; private set; }
 
         /// <summary>Host cells were handed to SimMessages: they need <see cref="NativeCallsToGrid"/> more native calls.</summary>
-        public void MarkApplied(int cells)
+        public void MarkApplied(int cells) => MarkDue(cells, double.NegativeInfinity);
+
+        public void MarkTemperatures(int count, double now) => MarkDue(count, now + TemperatureWaitSeconds);
+
+        private void MarkDue(int cells, double due)
         {
             if (cells <= 0) return;
+            _queuedDue = Math.Min(_queuedDue, due);
             _callsNeeded = NativeCallsToGrid;
             _appliedCells += cells;
         }
@@ -119,6 +131,8 @@ namespace Shared.Sync
         public void OnNativeCall()
         {
             if (_callsNeeded <= 0) return;
+            _inFlightDue = _queuedDue;
+            _queuedDue = double.PositiveInfinity;
             if (--_callsNeeded == 0)
             {
                 Consumed++;
@@ -142,6 +156,7 @@ namespace Shared.Sync
         public void Reset()
         {
             _callsNeeded = 0;
+            _queuedDue = _inFlightDue = double.PositiveInfinity;
             _appliedCells = 0;
             Flushes = Skipped = Consumed = 0;
         }

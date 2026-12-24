@@ -23,6 +23,11 @@ namespace ONI_Together.Networking.Components
 		private const float LocalSettleSeconds = 0.5f;
 		private static readonly System.Collections.Generic.HashSet<int> PendingBuildingMismatch = new System.Collections.Generic.HashSet<int>();
 
+		// Protocol 39 already has a held pose (Paused), but no stopped bit. Keep finished
+		// one-shots as Once so they can complete naturally and run their completion callbacks.
+		internal static KAnim.PlayMode SnapshotMode(KAnimControllerBase controller) =>
+			controller.IsStopped() && controller.mode == KAnim.PlayMode.Loop ? KAnim.PlayMode.Paused : controller.mode;
+
 		internal static void Reconcile(KBatchedAnimController kbac, HashedString animHash, KAnim.PlayMode playMode, float animSpeed, float elapsedTime, string source, int netId = 0)
 		{
 			try
@@ -34,7 +39,10 @@ namespace ONI_Together.Networking.Components
 					return;
 				}
 
-				if (kbac.currentAnim != animHash)
+				float tolerance = Shared.Perf.AnimSendRules.RewindThreshold(DriftThreshold, Time.timeScale);
+				if (Shared.Perf.AnimSendRules.NeedsRestart(kbac.currentAnim == animHash, kbac.mode == playMode,
+					kbac.IsStopped(), playMode == KAnim.PlayMode.Loop, playMode == KAnim.PlayMode.Once,
+					elapsedTime, kbac.GetDuration(), tolerance))
 				{
 					if (netId != 0 && source == "AnimSyncPacket" && kbac.GetComponent<BuildingComplete>() != null)
 					{
@@ -69,6 +77,11 @@ namespace ONI_Together.Networking.Components
 				if (netId != 0)
 					PendingBuildingMismatch.Remove(netId);
 
+				// Speed is already effective. Updating it in place preserves both phase and pending clips.
+				if (Shared.Perf.AnimSendRules.SpeedKey(kbac.playSpeed) != Shared.Perf.AnimSendRules.SpeedKey(animSpeed))
+					kbac.playSpeed = animSpeed;
+				if (kbac.IsStopped() && playMode == KAnim.PlayMode.Once) return;
+
 				// Looping animations (walk, climb, work) play smoothly on their own;
 				// frequent elapsed-time rewinds from RTT lag cause visible leg/body twitching.
 				if (playMode == KAnim.PlayMode.Loop)
@@ -76,7 +89,7 @@ namespace ONI_Together.Networking.Components
 
 				float localElapsed = kbac.GetElapsedTime();
 				// perf/net M3: the interpolation delay is that many more anim seconds at 2x / 3x speed.
-				if (Mathf.Abs(localElapsed - elapsedTime) > Shared.Perf.AnimSendRules.RewindThreshold(DriftThreshold, Time.timeScale))
+				if (Mathf.Abs(localElapsed - elapsedTime) > tolerance)
 				{
 					Shared.Sync.AnimSyncCounters.ReconcileElapsedFixes++;
 					if (elapsedTime < localElapsed - 0.1f)

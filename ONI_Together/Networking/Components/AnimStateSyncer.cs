@@ -112,7 +112,7 @@ namespace ONI_Together.Networking.Components
 					return false;
 
 				netId = networkIdentity.NetId;
-				mode = (byte)animController.mode;
+				mode = (byte)AnimReconciliationHelper.SnapshotMode(animController);
 				speed = animController.playSpeed;
 				elapsedTime = animController.GetElapsedTime();
 
@@ -176,7 +176,7 @@ namespace ONI_Together.Networking.Components
 					operationalMask |= 4;
 			}
 
-			int speedKey = Mathf.RoundToInt(speed * 100f);
+			int speedKey = Shared.Perf.AnimSendRules.SpeedKey(speed);
 
 			unchecked
 			{

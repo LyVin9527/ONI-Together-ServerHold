@@ -53,6 +53,7 @@
     <Compile Include="../../Shared/Sync/CellResyncCompare.cs" Link="Production/CellResyncCompare.cs" />
     <Compile Include="../../Shared/Sync/CellResyncPlanner.cs" Link="Production/CellResyncPlanner.cs" />
     <Compile Include="../../Shared/Sync/VacuumEchoQueue.cs" Link="Production/VacuumEchoQueue.cs" />
+    <Compile Include="../../Shared/Sync/BuildingErrands.cs" Link="Production/BuildingErrands.cs" />
     <Compile Include="../../Shared/Sync/SimEdgeRules.cs" Link="Production/SimEdgeRules.cs" />
     <Compile Include="../../Shared/Sync/CellOrderFilter.cs" Link="Production/CellOrderFilter.cs" />
     <Compile Include="../../Shared/Sync/ReliableLatestTracker.cs" Link="Production/ReliableLatestTracker.cs" />

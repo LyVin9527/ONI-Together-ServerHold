@@ -228,6 +228,11 @@ static partial class PerfNetTests
         Check.Equal(5f, AnimSendRules.LocalPlaySpeed(5f, 0f)); // unset local multiplier
         Check.Equal(5f, AnimSendRules.LocalPlaySpeed(5f, float.NaN));
         Check.Equal(150, AnimSendRules.SpeedKey(1.5f));
+        Check.False(AnimSendRules.NeedsRestart(true, true, false, true, false, 0f, 1f, .6f));
+        Check.True(AnimSendRules.NeedsRestart(true, true, true, true, false, 0f, 1f, .6f));
+        Check.True(AnimSendRules.NeedsRestart(true, false, false, true, false, 0f, 1f, .6f));
+        Check.False(AnimSendRules.NeedsRestart(true, true, true, false, true, .95f, 1f, .6f));
+        Check.True(AnimSendRules.NeedsRestart(true, true, true, false, true, .1f, 1f, .6f));
         Check.Equal(0.6f, AnimSendRules.RewindThreshold(0.6f, 1f));
         Check.Equal(0.6f, AnimSendRules.RewindThreshold(0.6f, 0f));   // paused
         Check.True(System.Math.Abs(AnimSendRules.RewindThreshold(0.6f, 3f) - 1.8f) < 1e-5);

@@ -37,7 +37,6 @@ namespace ONI_Together.Networking.Packets.World
 
 		private static readonly FieldInfo SapTreeStoredSapField = AccessTools.Field(typeof(SapTree), "storedSap");
 		private static readonly FieldInfo DataMinerMeterField = AccessTools.Field(typeof(DataMiner), "meter");
-		private static readonly FieldInfo UnderwaterVentDrillProgressBarField = AccessTools.Field(typeof(UnderwaterVentDrill.Instance), "progressBar");
 		private static readonly FieldInfo TubeEntranceAvailableJoulesField = AccessTools.Field(typeof(TravelTubeEntrance), "availableJoules");
 		private static readonly FieldInfo TubeEntranceMeterField = AccessTools.Field(typeof(TravelTubeEntrance), "meter");
 		private static readonly FieldInfo TubeEntranceWaxMeterField = AccessTools.Field(typeof(TravelTubeEntrance), "waxMeter");
@@ -108,10 +107,7 @@ namespace ONI_Together.Networking.Packets.World
 							smi.UpdateDiamondMeter();
 							if (Flag)
 							{
-								// UnderwaterVentDrill.Instance.CreateProgressBar allocates unconditionally without
-								// checking if progressBar already exists; guard to prevent leaking ProgressBar GameObjects.
-								var existingBar = UnderwaterVentDrillProgressBarField?.GetValue(smi) as ProgressBar;
-								if (existingBar == null)
+								if (smi.progressBar == null)
 									smi.CreateProgressBar();
 							}
 							else
@@ -614,7 +610,7 @@ namespace ONI_Together.Networking.Packets.World
 					var smi = entry.Go.GetSMI<UnderwaterVentDrill.Instance>();
 					if (smi == null || smi.sm == null) return false;
 					value = BuildingVisualDeltaPolicy.Clamp01(smi.DrillProgress);
-					flag = smi.IsInsideState(smi.sm.operational.working);
+					flag = smi.IsInsideState(smi.sm.operational.working.loop);
 					return true;
 				}
 				case BuildingVisualStateKind.DataMinerEfficiency:
@@ -673,8 +669,11 @@ namespace ONI_Together.Networking.Packets.World
 		{
 			private static void Postfix(UnderwaterVentDrill.Instance __instance)
 			{
-				if (__instance != null && __instance.gameObject != null)
-					BuildingMeterVisualSyncManager.Register(__instance.gameObject, BuildingVisualStateKind.UnderwaterVentDrillProgress);
+				if (__instance == null || __instance.gameObject == null) return;
+				// A host-created bar can exist even if the local state never entered working.loop.
+				if (MultiplayerSession.IsClientOrLoadingMultiplayer)
+					__instance.OnStop += (reason, status) => __instance.ClearProgressBar();
+				BuildingMeterVisualSyncManager.Register(__instance.gameObject, BuildingVisualStateKind.UnderwaterVentDrillProgress);
 			}
 		}
 

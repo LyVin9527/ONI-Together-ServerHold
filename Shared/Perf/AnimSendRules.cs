@@ -43,6 +43,14 @@ namespace Shared.Perf
 
         public static int SpeedKey(float speed) => (int)Math.Round(speed * 100.0);
 
+        // U60 stops completed one-shots. A matching end pose is not a stalled loop.
+        public static bool NeedsRestart(bool sameClip, bool sameMode, bool stopped, bool loop, bool once,
+            float elapsed, float duration, float tolerance)
+        {
+            if (!sameClip || !sameMode) return true;
+            return stopped && (loop || (once && elapsed >= 0f && elapsed + tolerance < duration));
+        }
+
         /// <summary>
         /// A non-queued Play of the same looping anim at the same speed right after the same Play changes nothing
         /// the client can see (it already loops it); sending it only restarts the loop there (a visible replay).

@@ -126,7 +126,7 @@ namespace ONI_Together.Networking.Synchronization
                 c.Applied++;
                 applied++;
             }
-            if (applied > 0) ClientSimFlush.MarkApplied(applied);
+            if (applied > 0) ClientSimFlush.MarkTemperatures(applied);
         }
 
         public static long ActiveFlushes;
