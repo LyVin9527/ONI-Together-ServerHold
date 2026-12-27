@@ -352,7 +352,7 @@ static class ConduitClientInterpolationTests
         Check.True(ConduitFreezeRules.ShouldSyncInitialContents(frozen: false, tracked: true, isTickEdge: true, flowDirection: 1, Water, 0f, Water, 10f));
         Check.True(ConduitFreezeRules.ShouldSyncInitialContents(frozen: true, tracked: false, isTickEdge: true, flowDirection: 0, Water, 10f, Vacuum, 0f));
 
-        // 2. Out-of-tick updates (paused empty, immediate emit, periodic force refresh): always sync immediately.
+        // 2. Stationary out-of-tick updates (paused empty, immediate emit, periodic force refresh) sync immediately.
         Check.True(ConduitFreezeRules.ShouldSyncInitialContents(frozen: true, tracked: true, isTickEdge: false, flowDirection: 0, Vacuum, 0f, Oil, 10f));
         Check.True(ConduitFreezeRules.ShouldSyncInitialContents(frozen: true, tracked: true, isTickEdge: false, flowDirection: 0, Water, 10f, Vacuum, 0f));
 

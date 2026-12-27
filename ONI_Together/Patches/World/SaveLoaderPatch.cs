@@ -33,6 +33,7 @@ namespace ONI_Together.Patches.World
 				WillHost = MultiplayerSession.ShouldHostAfterLoad,
 			};
 			_attempt = __state;
+			SimCellOccupierPropertyBarrier.BeginLoad(__state.WillHost || ONI_Together.ServerMode.DedicatedServerConfig.IsDedicatedProcess);
 		}
 
 		[HarmonyPrefix]
@@ -94,6 +95,9 @@ namespace ONI_Together.Patches.World
 		{
 			using var _ = Profiler.Scope();
 
+			if (__result && ONI_Together.ServerMode.DedicatedServerConfig.IsDedicatedProcess)
+				ONI_Together.ServerMode.DedicatedServerConfig.MarkNewGamePending();
+
 			if (__result)
 				TryCreateLobbyAfterLoad("[Multiplayer] Lobby created after new world gen.");
 
@@ -108,7 +112,7 @@ namespace ONI_Together.Patches.World
 			bool failed = !string.IsNullOrEmpty(__state.SavePath) && !__instance.loadedFromSave;
 			if (!failed)
 			{
-				ONI_Together.ServerMode.HostLoadRecovery.OnLoaded();
+				ONI_Together.ServerMode.HostLoadRecovery.OnLoaded(__state.SavePath, __state.WillHost);
 			}
 			else if (!SaveHelper.IsLoadingMultiplayerSave
 				&& (__state.WillHost || ONI_Together.ServerMode.DedicatedServerConfig.IsDedicatedProcess))

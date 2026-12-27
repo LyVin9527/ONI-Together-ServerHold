@@ -71,10 +71,15 @@ tests = tests.Concat(RigCompareTests.All).ToArray(); // own line: Slice 4c (extr
 tests = tests.Concat(AuditBatch0Tests.All).ToArray(); // own line: audit 2026-12-22, batch 0 (saves, ownership, swap commands, damaged saves)
 tests = tests.Concat(AuditBatch1Tests.All).ToArray(); // own line: audit 2026-12-22, batch 1 (live rollback: goods, ids, references, clocks, ways out)
 tests = tests.Concat(AuditBatch2Tests.All).ToArray(); // own line: audit 2026-12-22, batch 2 (planets paused on their own)
+tests = tests.Concat(RocketGuardTests.All).ToArray();
 tests = tests.Concat(AuditBatch3Tests.All).ToArray(); // own line: audit 2026-12-22, batch 3 (building, settings, panels)
 tests = tests.Concat(AuditBatch4Tests.All).ToArray(); // own line: audit 2026-12-22, batch 4 (long uptime, performance, settings files)
 tests = tests.Concat(BuildingHpSyncTests.All).ToArray(); // own line: BuildingHP event transitions on client SetHitPoints
 tests = tests.Concat(SpaceSyncFixTests.All).ToArray(); // own line: space fog/rollback, entombed, dig order, comet & unstable pool fixes
+tests = tests.Concat(OwnerClusterTests.All).Concat(ScheduleAssignmentSplicerTests.All).ToArray();
+tests = tests.Concat(SimLiquidTargetTests.All).ToArray();
+tests = tests.Concat(OccupierBarrierTests.All).ToArray();
+tests = tests.Concat(ConduitOutputTests.All).ToArray();
 
 var failures = 0;
 foreach (var test in tests)

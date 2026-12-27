@@ -29,6 +29,9 @@ namespace Shared.SharedUniverse
         public int MaxXExclusive => OffsetX + Width;
         public int MaxYExclusive => OffsetY + Height;
 
+        public bool IntersectsRegion(int minX, int minY, int maxXExclusive, int maxYExclusive) =>
+            minX < MaxXExclusive && maxXExclusive > OffsetX && minY < MaxYExclusive && maxYExclusive > OffsetY;
+
         public bool ContainsTile(int x, int y)
         {
             return x >= OffsetX && x < OffsetX + Width && y >= OffsetY && y < OffsetY + Height;
@@ -303,6 +306,9 @@ namespace Shared.SharedUniverse
     public sealed class SingleWorldSpliceOptions
     {
         public WorldRect TargetWorld;
+        /// <summary>Host projection from BOTH parsed saves. Without this evidence keep the legacy strict rocket guard.</summary>
+        public OwnerCluster? Cluster;
+        public Func<float, float, string>? WorldNameAt;
         /// <summary>Ids given out while splicing start above this (the running game's next id), not only above the ids seen in the saves.</summary>
         public int MinNewInstanceId;
         /// <summary>Optional KPrefabID InstanceID offset inside KPrefabID component blob (default 0).</summary>
@@ -504,20 +510,26 @@ namespace Shared.SharedUniverse
             WorldRect targetWorld,
             Dictionary<int, int>? liveInteriorParents = null,
             Dictionary<int, int>? histInteriorParents = null,
-            Func<byte[], byte[], List<int>>? readMinionStorageTargetIds = null)
+            Func<byte[], byte[], List<int>>? readMinionStorageTargetIds = null,
+            OwnerCluster? cluster = null,
+            Func<float, float, string>? worldNameAt = null)
         {
             var report = new CrossWorldConflictReport();
+            var histWorlds = cluster?.Historical ?? new OwnerWorlds(targetWorld);
+            var liveWorlds = cluster?.Live ?? new OwnerWorlds(targetWorld);
+            if (!liveWorlds.Rects[0].Equals(targetWorld))
+                throw new InvalidDataException("回档目标与火箭归属不一致。");
 
-            var histStoredInTarget = CollectStoredMinionIdsInWorld(historical.Ksav, historical.DirectoryRawBytes, targetWorld, readMinionStorageTargetIds);
-            var liveStoredInTarget = CollectStoredMinionIdsInWorld(live.Ksav, live.DirectoryRawBytes, targetWorld, readMinionStorageTargetIds);
+            var histStoredInTarget = CollectStoredMinionIdsInWorld(historical.Ksav, historical.DirectoryRawBytes, histWorlds, readMinionStorageTargetIds);
+            var liveStoredInTarget = CollectStoredMinionIdsInWorld(live.Ksav, live.DirectoryRawBytes, liveWorlds, readMinionStorageTargetIds);
 
             var histDupesInTarget = new Dictionary<int, string>();
             var histDupesOutside = new Dictionary<int, string>();
-            CollectDuplicants(historical.Ksav, targetWorld, histStoredInTarget, histDupesInTarget, histDupesOutside);
+            CollectDuplicants(historical.Ksav, histWorlds, histStoredInTarget, histDupesInTarget, histDupesOutside, worldNameAt);
 
             var liveDupesInTarget = new Dictionary<int, string>();
             var liveDupesOutside = new Dictionary<int, string>();
-            CollectDuplicants(live.Ksav, targetWorld, liveStoredInTarget, liveDupesInTarget, liveDupesOutside);
+            CollectDuplicants(live.Ksav, liveWorlds, liveStoredInTarget, liveDupesInTarget, liveDupesOutside, worldNameAt);
 
             report.HistoricalWorldDupeIds.AddRange(histDupesInTarget.Keys);
             report.LiveWorldDupeIds.AddRange(liveDupesInTarget.Keys);
@@ -526,14 +538,20 @@ namespace Shared.SharedUniverse
             foreach (var kv in histDupesInTarget)
             {
                 if (liveDupesOutside.ContainsKey(kv.Key))
-                    report.Conflicts.Add($"复制人 {kv.Value} (ID={kv.Key}) 在该存档点之后已迁移至其他星球，单独回档会导致复制人重复。");
+                    report.Conflicts.Add($"复制人 {liveDupesOutside[kv.Key]} (ID={kv.Key}) 已离开回档范围，单独回档会导致复制人重复。");
             }
 
             // Case 2: Duplicant was on ANOTHER world at T0, but migrated INTO target world by T1 -> rollback would DELETE them!
             foreach (var kv in liveDupesInTarget)
             {
                 if (histDupesOutside.ContainsKey(kv.Key))
-                    report.Conflicts.Add($"复制人 {kv.Value} (ID={kv.Key}) 在该存档点之后从其他星球迁入本星，单独回档会导致该复制人消失。");
+                    report.Conflicts.Add($"复制人 {histDupesOutside[kv.Key]} (ID={kv.Key}) 在检查点后迁入本星，单独回档会导致该复制人消失。");
+            }
+
+            if (cluster != null)
+            {
+                cluster.ValidateRockets(live.Ksav, historical.Ksav, report);
+                return report;
             }
 
             // Case 3: Rocket interior worldIds AND rocket modules on targetWorld compared in SEPARATE sets (never mixing worldId & InstanceID!).
@@ -571,7 +589,7 @@ namespace Shared.SharedUniverse
 
         /// <summary>
         /// Performs a complete deterministic single-world splice: takes <paramref name="liveBytes"/> (T1) as the base,
-        /// replaces ONLY <paramref name="options"/>.<see cref="SingleWorldSpliceOptions.TargetWorld"/> from
+        /// replaces the target planet and any matched interiors from
         /// <paramref name="historicalBytes"/> (T0), validates cross-world dupe/rocket invariants, merges KSerialization
         /// directories, splices SIMSAVE v15 cells + KSAV entities + paired MinionAssignablesProxies, and deduplicates IDs.
         /// </summary>
@@ -600,6 +618,13 @@ namespace Shared.SharedUniverse
                 return result;
             }
 
+            return SpliceDocuments(live, hist, options);
+        }
+
+        /// <summary>Consumes two freshly parsed documents. The historical entity records may be rewritten in place.</summary>
+        public static SingleWorldSpliceResult SpliceDocuments(SaveFileDocument live, SaveFileDocument hist, SingleWorldSpliceOptions options)
+        {
+            var result = new SingleWorldSpliceResult();
             if (live.SimSave.SimWidth != hist.SimSave.SimWidth || live.SimSave.SimHeight != hist.SimSave.SimHeight)
             {
                 result.Error = $"存档网格尺寸不一致 (Live={live.SimSave.GridWidth}x{live.SimSave.GridHeight}, Hist={hist.SimSave.GridWidth}x{hist.SimSave.GridHeight})";
@@ -610,7 +635,7 @@ namespace Shared.SharedUniverse
                 live, hist, options.TargetWorld,
                 options.LiveInteriorParentByWorld,
                 options.HistoricalInteriorParentByWorld,
-                options.ReadMinionStorageTargetIds);
+                options.ReadMinionStorageTargetIds, options.Cluster, options.WorldNameAt);
 
             if (options.ValidatePodMailConflict != null)
             {
@@ -618,9 +643,12 @@ namespace Shared.SharedUniverse
                 var histSg = FindSaveGameRecord(hist.Ksav);
                 var liveMail = FindPodMailBlob(liveSg);
                 var histMail = FindPodMailBlob(histSg);
-                string? mailErr = options.ValidatePodMailConflict(live.DirectoryRawBytes, hist.DirectoryRawBytes, liveMail, histMail, options.TargetWorld.WorldId);
-                if (!string.IsNullOrEmpty(mailErr))
-                    conflict.Conflicts.Add(mailErr!);
+                foreach (var world in options.Cluster?.Worlds ?? new[] { options.TargetWorld })
+                {
+                    string? mailErr = options.ValidatePodMailConflict(live.DirectoryRawBytes, hist.DirectoryRawBytes, liveMail, histMail, world.WorldId);
+                    if (!string.IsNullOrEmpty(mailErr))
+                        conflict.Conflicts.Add(mailErr!);
+                }
             }
 
             result.ConflictReport = conflict;
@@ -649,6 +677,9 @@ namespace Shared.SharedUniverse
             try
             {
                 splicedSim = SpliceSimSaveRect(live.SimSave, hist.SimSave, options.TargetWorld, out copiedCells);
+                if (options.Cluster != null)
+                    for (int i = 1; i < options.Cluster.Worlds.Count; i++)
+                        copiedCells += CopySimRect(splicedSim, live.SimSave, hist.SimSave, options.Cluster.Worlds[i]);
             }
             catch (Exception ex)
             {
@@ -747,6 +778,17 @@ namespace Shared.SharedUniverse
                 GameSaveDataSection = splicedGameSaveData,
             };
 
+            if (options.Cluster?.HasRockets == true)
+            {
+                int offset = ComputeFieldOffsetFromDirectory(mergedTemplates, "ClusterManager", "activeWorldIdx", 4);
+                foreach (var group in splicedKsav.Groups)
+                foreach (var record in group.Records)
+                {
+                    var manager = record.FindComponent("ClusterManager");
+                    if (manager != null)
+                        manager.RawBytes = RocketSaveRules.ActiveWorld(manager.RawBytes, offset, options.Cluster.OutputWorldIds, options.TargetWorld.WorldId);
+                }
+            }
             byte[] output = Write(outputDoc);
             string? damage = CheckOutput(output, outputDoc);
             if (damage != null)
@@ -811,7 +853,14 @@ namespace Shared.SharedUniverse
                 throw new InvalidDataException($"Unexpected SIMSAVE byte length (live={live.RawBytes.Length}, hist={historical.RawBytes.Length}, expected={expectedLen})");
 
             byte[] output = (byte[])live.RawBytes.Clone();
+            copiedCells = CopySimRect(output, live, historical, targetWorld);
+            return output;
+        }
 
+        private static int CopySimRect(byte[] output, SimSaveSection live, SimSaveSection historical, WorldRect targetWorld)
+        {
+            int sw = live.SimWidth;
+            int simCellCount = sw * live.SimHeight;
             int mainBase = SimSaveSection.HeaderSize;
             int diseaseBase = mainBase + simCellCount * SimSaveSection.BytesPerCellMain;
             int backwallBase = diseaseBase + simCellCount * SimSaveSection.BytesPerCellDisease;
@@ -821,10 +870,10 @@ namespace Shared.SharedUniverse
             int minY = Math.Max(0, targetWorld.OffsetY);
             int maxY = Math.Min(live.GridHeight, targetWorld.MaxYExclusive);
             int rowCells = Math.Max(0, maxX - minX);
-            copiedCells = 0;
+            int copiedCells = 0;
 
             if (rowCells <= 0 || maxY <= minY)
-                return output;
+                return 0;
 
             for (int y = minY; y < maxY; y++)
             {
@@ -847,7 +896,7 @@ namespace Shared.SharedUniverse
                 copiedCells += rowCells;
             }
 
-            return output;
+            return copiedCells;
         }
 
         /// <summary>
@@ -934,10 +983,13 @@ namespace Shared.SharedUniverse
             if (liveDoc == null) throw new ArgumentNullException(nameof(liveDoc));
             if (histDoc == null) throw new ArgumentNullException(nameof(histDoc));
             if (options == null) throw new ArgumentNullException(nameof(options));
+            if (options.Cluster?.HasRockets == true)
+                throw new InvalidOperationException("火箭必须通过完整存档重载。");
 
             var live = liveDoc.Ksav;
             var historical = histDoc.Ksav;
-            var targetWorld = options.TargetWorld;
+            var targetWorld = options.Cluster?.Live ?? new OwnerWorlds(options.TargetWorld);
+            var histWorlds = options.Cluster?.Historical ?? targetWorld;
             int gridWidth = liveDoc.SimSave.GridWidth;
 
             int liveStorageHeaderBytes = ComputeFixedPrefixSizeFromDirectory(liveDoc.DirectoryTemplates, "Storage", defaultSize: 10);
@@ -946,12 +998,12 @@ namespace Shared.SharedUniverse
             int histEquipAssigneeOffset = ComputeFieldOffsetFromDirectory(histDoc.DirectoryTemplates, "Equippable", "assignee_identityRef", defaultOffset: 3);
 
             var liveStoredTargetIds = CollectStoredMinionIdsInWorld(live, liveDoc.DirectoryRawBytes, targetWorld, options.ReadMinionStorageTargetIds);
-            var histStoredTargetIds = CollectStoredMinionIdsInWorld(historical, histDoc.DirectoryRawBytes, targetWorld, options.ReadMinionStorageTargetIds);
+            var histStoredTargetIds = CollectStoredMinionIdsInWorld(historical, histDoc.DirectoryRawBytes, histWorlds, options.ReadMinionStorageTargetIds);
 
             var liveTargetDupeIds = new HashSet<int>(liveStoredTargetIds);
             var histTargetDupeIds = new HashSet<int>(histStoredTargetIds);
             CollectDuplicantIdsInWorld(live, targetWorld, liveTargetDupeIds);
-            CollectDuplicantIdsInWorld(historical, targetWorld, histTargetDupeIds);
+            CollectDuplicantIdsInWorld(historical, histWorlds, histTargetDupeIds);
 
             var liveTargetProxyIds = CollectMinionProxyIdsForDupes(live, liveTargetDupeIds);
             var histTargetProxyIds = CollectMinionProxyIdsForDupes(historical, histTargetDupeIds);
@@ -975,6 +1027,8 @@ namespace Shared.SharedUniverse
                 if (rec.TryReadNetworkIdentityNetId(out int nid) && nid != 0)
                     usedNetIds.Add(nid);
                 CollectInlineStorageIdsAndNetIds(rec, storageHeaderBytes, keptInstanceIds, usedNetIds, ref localMaxId);
+                // A deployed lander no longer has Pickupable, but its old stored form still has this id.
+                if (id != 0) keptItems[id] = rec;
                 VisitItems(rec, storageHeaderBytes, (itemId, item) => keptItems[itemId] = item);
             }
 
@@ -1052,7 +1106,7 @@ namespace Shared.SharedUniverse
                 for (int i = 0; i < g.Records.Count; i++)
                 {
                     var rec = g.Records[i];
-                    if (IsRecordOwnedByTargetWorld(rec, targetWorld, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab)
+                    if (IsRecordOwnedByTargetWorld(rec, histWorlds, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab)
                         || IsLandedPayloadGoneSince(rec, targetWorld, keptInstanceIds))
                     {
                         if (IsLooseItem(rec) && TakeOffWhatLeft(rec, keptItems, crossed.LeftOut, out _))
@@ -1325,7 +1379,8 @@ namespace Shared.SharedUniverse
         {
             var live = liveDoc.Ksav;
             var historical = histDoc.Ksav;
-            var targetWorld = options.TargetWorld;
+            var targetWorld = options.Cluster?.Live ?? new OwnerWorlds(options.TargetWorld);
+            var histWorlds = options.Cluster?.Historical ?? targetWorld;
             int gridWidth = liveDoc.SimSave.GridWidth;
 
             replacedCount = 0;
@@ -1342,12 +1397,12 @@ namespace Shared.SharedUniverse
 
             // Build paired ownership sets: living dupes + StoredMinionIdentity (via MinionStorage) -> MinionAssignablesProxy -> worn Equippable!
             var liveStoredTargetIds = CollectStoredMinionIdsInWorld(live, liveDoc.DirectoryRawBytes, targetWorld, options.ReadMinionStorageTargetIds);
-            var histStoredTargetIds = CollectStoredMinionIdsInWorld(historical, histDoc.DirectoryRawBytes, targetWorld, options.ReadMinionStorageTargetIds);
+            var histStoredTargetIds = CollectStoredMinionIdsInWorld(historical, histDoc.DirectoryRawBytes, histWorlds, options.ReadMinionStorageTargetIds);
 
             var liveTargetDupeIds = new HashSet<int>(liveStoredTargetIds);
             var histTargetDupeIds = new HashSet<int>(histStoredTargetIds);
             CollectDuplicantIdsInWorld(live, targetWorld, liveTargetDupeIds);
-            CollectDuplicantIdsInWorld(historical, targetWorld, histTargetDupeIds);
+            CollectDuplicantIdsInWorld(historical, histWorlds, histTargetDupeIds);
 
             var liveTargetProxyIds = CollectMinionProxyIdsForDupes(live, liveTargetDupeIds);
             var histTargetProxyIds = CollectMinionProxyIdsForDupes(historical, histTargetDupeIds);
@@ -1395,6 +1450,8 @@ namespace Shared.SharedUniverse
                 if (rec.TryReadNetworkIdentityNetId(out int nid) && nid != 0)
                     usedNetIds.Add(nid);
                 CollectInlineStorageIdsAndNetIds(rec, storageHeaderBytes, usedInstanceIds, usedNetIds, ref localMaxId);
+                // A deployed lander no longer has Pickupable, but its old stored form still has this id.
+                if (id != 0) keptItems[id] = rec;
                 VisitItems(rec, storageHeaderBytes, (itemId, item) => keptItems[itemId] = item);
             }
 
@@ -1403,6 +1460,10 @@ namespace Shared.SharedUniverse
             if (liveSaveGame != null)
             {
                 mergedSaveGame = SpliceSaveGameRoot(liveSaveGame, histSaveGame, spliceSaveGameComponent);
+                var schedule = mergedSaveGame.FindComponent("ScheduleManager");
+                var historicalSchedule = histSaveGame?.FindComponent("ScheduleManager");
+                if (schedule != null && historicalSchedule != null)
+                    schedule.RawBytes = ScheduleAssignmentSplicer.Splice(schedule.RawBytes, historicalSchedule.RawBytes, liveTargetDupeIds, histTargetDupeIds);
                 groupMap["SaveGame"].Add(mergedSaveGame);
                 RegisterKeptRecordIds(mergedSaveGame, liveStorageHeaderBytes);
             }
@@ -1454,7 +1515,7 @@ namespace Shared.SharedUniverse
                 for (int i = 0; i < g.Records.Count; i++)
                 {
                     var rec = g.Records[i];
-                    if (IsRecordOwnedByTargetWorld(rec, targetWorld, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab)
+                    if (IsRecordOwnedByTargetWorld(rec, histWorlds, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab)
                         || IsLandedPayloadGoneSince(rec, targetWorld, keptInstanceIds))
                     {
                         if (IsLooseItem(rec) && TakeOffWhatLeft(rec, keptItems, crossed.LeftOut, out _))
@@ -1489,6 +1550,8 @@ namespace Shared.SharedUniverse
                 {
                     if (!usedInstanceIds.Add(id))
                     {
+                        if (histWorlds.TryRocket(rec, out _) || histTargetDupeIds.Contains(id))
+                            throw new InvalidDataException($"火箭或复制人编号冲突 (ID={id})，请改选其他检查点。");
                         int newId = ++localMaxId;
                         usedInstanceIds.Add(newId);
                         remappedIds[id] = newId;
@@ -1657,13 +1720,15 @@ namespace Shared.SharedUniverse
 
         private static bool IsRecordOwnedByTargetWorld(
             SaveLoadRootRecord rec,
-            WorldRect targetWorld,
+            OwnerWorlds targetWorld,
             HashSet<int> targetWorldDupeIds,
             HashSet<int> targetWorldProxyIds,
             HashSet<int> targetWorldStoredMinionIds,
             int equippableAssigneeRefOffset,
             Func<string, bool>? isClusterGridEntityPrefab)
         {
+            // The entire saved craft (including its optional WorldContainer, selector and inventory) travels as one root.
+            if (targetWorld.TryRocket(rec, out bool owned)) return owned;
             // 1. Global singletons & all starmap ClusterGridEntity subclasses (which sit at (0,0,0)!) are never spliced by tile bounds.
             //    A ClusterDestinationSelector alone does not make a starmap object: a rail gun, a building on the planet, has one too.
             if (rec.PrefabTag == "SaveGame"
@@ -1729,7 +1794,7 @@ namespace Shared.SharedUniverse
         private static HashSet<int> CollectStoredMinionIdsInWorld(
             KsavSection ksav,
             byte[] dirRawBytes,
-            WorldRect targetWorld,
+            OwnerWorlds targetWorld,
             Func<byte[], byte[], List<int>>? readMinionStorageTargetIds)
         {
             var dest = new HashSet<int>();
@@ -1742,7 +1807,7 @@ namespace Shared.SharedUniverse
                 {
                     var rec = grp.Records[i];
                     var msBlob = rec.FindComponent("MinionStorage");
-                    if (msBlob == null || !targetWorld.ContainsPosition(rec.PosX, rec.PosY))
+                    if (msBlob == null || !(targetWorld.TryRocket(rec, out bool owned) ? owned : targetWorld.ContainsPosition(rec.PosX, rec.PosY)))
                         continue;
                     var ids = readMinionStorageTargetIds(dirRawBytes, msBlob.RawBytes);
                     if (ids != null)
@@ -1781,7 +1846,7 @@ namespace Shared.SharedUniverse
             return proxyIds;
         }
 
-        private static void CollectDuplicantIdsInWorld(KsavSection ksav, WorldRect targetWorld, HashSet<int> dest)
+        private static void CollectDuplicantIdsInWorld(KsavSection ksav, OwnerWorlds targetWorld, HashSet<int> dest)
         {
             for (int g = 0; g < ksav.Groups.Count; g++)
             {
@@ -1801,10 +1866,11 @@ namespace Shared.SharedUniverse
 
         private static void CollectDuplicants(
             KsavSection ksav,
-            WorldRect targetWorld,
+            OwnerWorlds targetWorld,
             HashSet<int> storedMinionIdsInTarget,
             Dictionary<int, string> inTarget,
-            Dictionary<int, string> outside)
+            Dictionary<int, string> outside,
+            Func<float, float, string>? worldNameAt)
         {
             for (int g = 0; g < ksav.Groups.Count; g++)
             {
@@ -1818,7 +1884,9 @@ namespace Shared.SharedUniverse
                         continue;
                     if (!rec.TryReadKPrefabInstanceId(out int id) || id == 0)
                         continue;
-                    string label = rec.PrefabTag;
+                    string label = RocketSaveRules.MinionName(rec);
+                    if (isLiving && worldNameAt != null) label += $"（{worldNameAt(rec.PosX, rec.PosY)}）";
+                    if (isStored) label += "（收容中）";
                     bool inside = isLiving
                         ? targetWorld.ContainsPosition(rec.PosX, rec.PosY)
                         : storedMinionIdsInTarget.Contains(id);
@@ -1924,7 +1992,7 @@ namespace Shared.SharedUniverse
         /// have it any more). Every other starmap object is kept as it is now, but this one's goods lie on the planet's
         /// ground and go with it, so it comes back like any object of the planet. In space it has no place on any world.
         /// </summary>
-        private static bool IsLandedPayloadGoneSince(SaveLoadRootRecord rec, WorldRect targetWorld, HashSet<int> keptInstanceIds)
+        private static bool IsLandedPayloadGoneSince(SaveLoadRootRecord rec, OwnerWorlds targetWorld, HashSet<int> keptInstanceIds)
             => (rec.PrefabTag == "RailGunPayload" || rec.PrefabTag == "DebrisPayload")
                 && targetWorld.ContainsPosition(rec.PosX, rec.PosY)
                 && rec.TryReadKPrefabInstanceId(out int id) && !keptInstanceIds.Contains(id);
@@ -2252,7 +2320,7 @@ namespace Shared.SharedUniverse
 
         private static byte[] DeduplicateSolidConduitTargetEntries(
             byte[] raw,
-            WorldRect targetWorld,
+            OwnerWorlds targetWorld,
             int gridWidth,
             int storageHeaderBytes,
             Dictionary<int, SaveLoadRootRecord> keptItems,
@@ -2352,7 +2420,7 @@ namespace Shared.SharedUniverse
             return defaultSize;
         }
 
-        private static int ComputeFieldOffsetFromDirectory(IReadOnlyList<KSerializationTemplateEntry> templates, string typeName, string fieldName, int defaultOffset)
+        internal static int ComputeFieldOffsetFromDirectory(IReadOnlyList<KSerializationTemplateEntry> templates, string typeName, string fieldName, int defaultOffset)
         {
             for (int i = 0; i < templates.Count; i++)
             {

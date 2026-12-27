@@ -54,6 +54,23 @@ namespace Shared.Sync
             return mask;
         }
 
+        public static (ulong, ulong, ulong, ulong) ChangedMask(
+            (ulong, ulong, ulong, ulong) before, (ulong, ulong, ulong, ulong) after) =>
+            (before.Item1 ^ after.Item1, before.Item2 ^ after.Item2, before.Item3 ^ after.Item3, before.Item4 ^ after.Item4);
+
+        public static bool Contains(in (ulong, ulong, ulong, ulong) mask, int worldId)
+        {
+            if (worldId < 0 || worldId >= 255) return false;
+            ulong word = (worldId >> 6) switch
+            {
+                0 => mask.Item1,
+                1 => mask.Item2,
+                2 => mask.Item3,
+                _ => mask.Item4,
+            };
+            return (word & (1UL << (worldId & 63))) != 0;
+        }
+
         public static ConduitCellSend Decide(bool paused, bool changedVsShadow, bool force)
         {
             if (paused)
@@ -91,15 +108,42 @@ namespace Shared.Sync
         /// <summary>The visualizer moves a ball out of a cell when something left it in the last tick.</summary>
         public static bool IsMoving(byte flowDirection, float flowMass) => flowDirection != 0 && flowMass > 0f;
 
+        // A tick can move only the initial mass, not mass added during that tick.
+        public static bool ClearFlowAtFrameStart(float mass, bool paused) => mass <= 0f || paused;
+
+        public static bool ExpiredOutflow(float mass, uint frame, uint latestTickFrame) =>
+            mass <= 0f && frame < latestTickFrame;
+
+        public static bool NeedsReliableTransition(byte shownDirection, float shownMass, byte direction, float mass) =>
+            (shownDirection != 0 && direction == 0) || (shownMass > 0f && mass <= 0f);
+
+        // U60 FlowDirections: Down=1, Left=2, Right=4, Up=8. An adjacent pipe can
+        // point away, or be stationary; neither explains a new ball in the output.
+        public static bool FlowsInto(int source, int target, int width, byte direction, float mass)
+        {
+            if (width <= 0 || source < 0 || target < 0 || !IsMoving(direction, mass)) return false;
+            return direction switch
+            {
+                1 => source - width == target,
+                2 => source % width != 0 && source - 1 == target,
+                4 => source % width != width - 1 && source + 1 == target,
+                8 => source + width == target,
+                _ => false,
+            };
+        }
+
+        public static bool IsEmptyArrival(bool frozen, bool tracked, bool isTickEdge, byte direction,
+            float mass, float initialMass) =>
+            frozen && tracked && isTickEdge && direction == 0 && mass > LocalChangeEpsilonKg && initialMass <= LocalChangeEpsilonKg;
+
         /// <summary>
         /// Whether a client applying a conduit cell update should overwrite <c>soaInfo.initialContents</c> immediately.
         /// ConduitFlowVisualizer renders the stationary blob from <c>initialContents.mass - lastFlowInfo.contents.mass</c>.
         /// On a frozen client, normal tick-edge arrivals (<c>initialMass == 0</c> or increasing same-element mass) keep
         /// <c>initialContents</c> at the pre-tick value so an arriving ball from a neighbour does not double-render, and
         /// normal outflows (<c>flowDirection != 0</c>) keep <c>initialContents</c> so the moving ball interpolates out.
-        /// However, an out-of-tick update (paused empty, immediate emit, or periodic force refresh) or an in-place drain/empty
-        /// /element-swap with no outgoing flow (<c>flowDirection == 0</c>) MUST update <c>initialContents</c> immediately —
-        /// otherwise emptying a stationary pipe leaves a permanent ghost liquid/gas ball until something flows again.
+        /// Off-tick refills must also preserve an outgoing ball. An arrival in an empty stationary cell is
+        /// resolved after the packet: only a real incoming neighbour can supply its visual.
         /// </summary>
         public static bool ShouldSyncInitialContents(
             bool frozen,
@@ -111,9 +155,11 @@ namespace Shared.Sync
             int initialElement,
             float initialMass)
         {
-            if (!(frozen && tracked))
+            if (!frozen)
                 return true;
             if (!isTickEdge)
+                return flowDirection == 0;
+            if (!tracked)
                 return true;
             if (flowDirection != 0)
                 return false;

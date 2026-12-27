@@ -72,25 +72,27 @@ namespace ONI_Together.ServerMode
 
 		public static string GetCheckpointDir()
 		{
-			string active = SaveLoader.GetActiveSaveFilePath();
-			if (string.IsNullOrEmpty(active))
-				return null;
-			string dir = Path.GetDirectoryName(active);
-			if (string.IsNullOrEmpty(dir))
-				return null;
-			return Path.Combine(dir, QuickCheckpointRules.SubFolderName);
+			string active = DedicatedServerConfig.GetActiveSavePath();
+			return string.IsNullOrWhiteSpace(active) ? null
+				: HostLoadRecovery.Resolve(active, SaveLoader.Instance != null ? SaveLoader.Instance.GameInfo : default).CheckpointDir;
 		}
 
-		public static List<QuickCheckpointMeta> ListCheckpoints()
+		internal static string FindCheckpoint(string fileName) =>
+			ListCheckpoints().Find(cp => string.Equals(cp.FileName, fileName, System.StringComparison.OrdinalIgnoreCase))?.FullPath;
+
+		public static List<QuickCheckpointMeta> ListCheckpoints(bool includeLegacy = true)
 		{
 			var result = new List<QuickCheckpointMeta>();
 			try
 			{
 				string dir = GetCheckpointDir();
-				if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
-					return result;
-
-				foreach (string file in Directory.GetFiles(dir, "cp_*.sav"))
+				if (string.IsNullOrEmpty(dir)) return result;
+				var files = new List<string>();
+				if (Directory.Exists(dir)) files.AddRange(Directory.GetFiles(dir, "cp_*.sav"));
+				if (includeLegacy && SaveLoader.Instance != null)
+					files.AddRange(HostLoadRecovery.LegacyCheckpoints(dir, SaveLoader.Instance.GameInfo));
+				var sizes = new Dictionary<string, long>(System.StringComparer.OrdinalIgnoreCase);
+				foreach (string file in files)
 				{
 					string name = Path.GetFileName(file);
 					if (!QuickCheckpointRules.TryParseFileName(name, out var meta) || meta == null)
@@ -98,6 +100,12 @@ namespace ONI_Together.ServerMode
 					meta.FullPath = file;
 					try { meta.FileSizeBytes = new FileInfo(file).Length; }
 					catch { meta.FileSizeBytes = 0; }
+					if (sizes.TryGetValue(name, out long size))
+					{
+						if (size != meta.FileSizeBytes) DebugConsole.LogWarning($"[QuickSL] Conflicting legacy checkpoint ignored: {file}");
+						continue;
+					}
+					sizes.Add(name, meta.FileSizeBytes);
 					result.Add(meta);
 				}
 			}
@@ -232,7 +240,7 @@ namespace ONI_Together.ServerMode
 			try
 			{
 				string normalizedProtected = !string.IsNullOrEmpty(protectedPath) ? Path.GetFullPath(protectedPath) : null;
-				var all = ListCheckpoints();
+				var all = ListCheckpoints(includeLegacy: false);
 				var toDelete = QuickCheckpointRules.SelectToPrune(
 					all,
 					maxAuto: MaxAutoCount,
@@ -330,7 +338,10 @@ namespace ONI_Together.ServerMode
 		/// </summary>
 		internal static void OnSaveFinished(string path, bool isAutoSave, double endSeconds, bool failed)
 		{
-			if (failed || !MultiplayerSession.IsHost || !MultiplayerSession.InActiveSession || !Utils.IsInGame())
+			if (failed)
+				return;
+			DedicatedServerConfig.PinFirstSavePath(path, isAutoSave, SaveLoader.GetActiveSaveFilePath());
+			if (!MultiplayerSession.IsHost || !MultiplayerSession.InActiveSession || !Utils.IsInGame())
 				return;
 			string name = Path.GetFileName(path ?? string.Empty) ?? string.Empty;
 			if (name.StartsWith(Shared.Perf.HostSavePolicy.CheckpointFilePrefix, System.StringComparison.OrdinalIgnoreCase))
@@ -339,7 +350,7 @@ namespace ONI_Together.ServerMode
 				return;
 			}
 			if (CurrentInterval == QuickCheckpointInterval.Off
-				|| !Shared.Perf.HostSavePolicy.IsReusableSave(path, isAutoSave, SaveLoader.GetActiveSaveFilePath()))
+				|| !Shared.Perf.HostSavePolicy.IsReusableSave(path, isAutoSave, DedicatedServerConfig.GetActiveSavePath()))
 				return;
 
 			CurrentCycle(out int cycle, out int pct);
@@ -501,7 +512,7 @@ namespace ONI_Together.ServerMode
 				return false;
 			}
 
-			string activeSave = SaveLoader.GetActiveSaveFilePath();
+			string activeSave = DedicatedServerConfig.GetActiveSavePath();
 			if (string.IsNullOrEmpty(activeSave))
 			{
 				error = "active save path is empty";
@@ -550,7 +561,7 @@ namespace ONI_Together.ServerMode
 				return false;
 			}
 
-			string activeSave = SaveLoader.GetActiveSaveFilePath();
+			string activeSave = DedicatedServerConfig.GetActiveSavePath();
 			if (string.IsNullOrEmpty(activeSave))
 			{
 				error = "active save path is empty";
@@ -604,6 +615,7 @@ namespace ONI_Together.ServerMode
 					try
 					{
 						File.Copy(fullSrc, incoming);
+						File.SetLastWriteTimeUtc(incoming, System.DateTime.UtcNow);
 						VerifiedSave.MoveIntoPlace(incoming, fullDst, keepBackup: true);
 					}
 					finally

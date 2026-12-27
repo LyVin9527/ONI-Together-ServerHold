@@ -38,6 +38,7 @@ namespace ONI_Together.Patches.World.SideScreen
 			var identity = target.AddOrGet<NetworkIdentity>();
 			identity.RegisterIdentity();
 
+			if (Rockets.RocketAssemblySync.AwaitingModuleId(identity)) return;
 			var packet = new BuildingConfigPacket
 			{
 				NetId = identity.NetId,
@@ -63,6 +64,7 @@ namespace ONI_Together.Patches.World.SideScreen
 			if (identity.NetId == 0)
 				identity.RegisterIdentity();
 
+			if (Rockets.RocketAssemblySync.AwaitingModuleId(identity)) return;
 			var packet = new BuildingConfigPacket
 			{
 				NetId = identity.NetId,
@@ -88,6 +90,7 @@ namespace ONI_Together.Patches.World.SideScreen
 			var identity = target.AddOrGet<NetworkIdentity>();
 			identity.RegisterIdentity();
 
+			if (Rockets.RocketAssemblySync.AwaitingModuleId(identity)) return;
 			var packet = new BuildingConfigPacket
 			{
 				NetId = identity.NetId,

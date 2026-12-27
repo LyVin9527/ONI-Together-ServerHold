@@ -13,8 +13,8 @@ namespace ONI_Together.Patches.World
 				using var _ = Profiler.Scope();
 
 				var module = __instance?.GetComponent<RocketModuleCluster>();
-				var craftInterface = module?.CraftInterface;
-				var craft = craftInterface?.GetComponent<Clustercraft>();
+				var craftInterface = module != null ? module.CraftInterface : null;
+				var craft = craftInterface != null ? craftInterface.GetComponent<Clustercraft>() : null;
 				if (module != null && craftInterface != null && craft != null)
 					return true;
 

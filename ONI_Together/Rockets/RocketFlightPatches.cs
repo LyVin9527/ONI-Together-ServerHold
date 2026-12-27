@@ -130,7 +130,38 @@ namespace ONI_Together.Rockets
 		[HarmonyPatch(typeof(Clustercraft), nameof(Clustercraft.Launch))]
 		internal static class Clustercraft_Launch_Patch
 		{
-			public static bool Prefix() => SkipOnClient();
+			public static bool Prefix(Clustercraft __instance) =>
+				SkipOnClient() && !SharedUniverse.WorldTimelineService.LaunchBlocked(__instance);
+		}
+
+		[HarmonyPatch(typeof(ClusterManager), nameof(ClusterManager.UnregisterWorldContainer))]
+		internal static class UnregisterInterior
+		{
+			public static void Postfix(WorldContainer worldContainer)
+			{
+				if (worldContainer != null && worldContainer.IsModuleInterior)
+					SharedUniverse.WorldTimelineService.ForgetInterior(worldContainer.id);
+			}
+		}
+
+		[HarmonyPatch(typeof(ClustercraftExteriorDoor), "OnLand")]
+		internal static class CabinLanded
+		{
+			public static void Postfix(ClustercraftExteriorDoor __instance)
+			{
+				if (__instance != null && __instance.HasTargetWorld())
+					SharedUniverse.WorldTimelineService.OnCabinFlightChanged(__instance.GetTargetWorld(), false);
+			}
+		}
+
+		[HarmonyPatch(typeof(ClustercraftExteriorDoor), "OnLaunch")]
+		internal static class CabinLaunched
+		{
+			public static void Postfix(ClustercraftExteriorDoor __instance)
+			{
+				if (__instance != null && __instance.HasTargetWorld())
+					SharedUniverse.WorldTimelineService.OnCabinFlightChanged(__instance.GetTargetWorld(), true);
+			}
 		}
 
 		[HarmonyPatch(typeof(Clustercraft), nameof(Clustercraft.CancelLaunch))]
@@ -162,7 +193,7 @@ namespace ONI_Together.Rockets
 		internal static class ClusterTraveler_Sim200ms_Patch
 		{
 			public static bool Prefix(ClusterTraveler __instance) =>
-				!IsClientBlockedHazardTraveler(__instance)
+				__instance != null && !IsClientBlockedHazardTraveler(__instance)
 				&& (HostOnly() || (__instance.GetComponent<Clustercraft>() == null && __instance.GetComponent<RailGunPayload>() == null));
 		}
 
@@ -174,7 +205,7 @@ namespace ONI_Together.Rockets
 		internal static class ClusterTraveler_RevalidatePath_Patch
 		{
 			public static bool Prefix(ClusterTraveler __instance) =>
-				!IsClientBlockedHazardTraveler(__instance)
+				__instance != null && !IsClientBlockedHazardTraveler(__instance)
 				&& (HostOnly() || (__instance.GetComponent<Clustercraft>() == null && __instance.GetComponent<RailGunPayload>() == null));
 		}
 
@@ -445,13 +476,21 @@ namespace ONI_Together.Rockets
 		[HarmonyPatch(typeof(FuelTank), nameof(FuelTank.OnSpawn))]
 		internal static class FuelTank_OnSpawn_Patch
 		{
-			public static void Postfix(FuelTank __instance) => __instance.gameObject.AddOrGet<StorageSyncer>();
+			public static void Postfix(FuelTank __instance)
+			{
+				if (__instance != null && __instance.gameObject != null)
+					__instance.gameObject.AddOrGet<StorageSyncer>();
+			}
 		}
 
 		[HarmonyPatch(typeof(OxidizerTank), nameof(OxidizerTank.OnSpawn))]
 		internal static class OxidizerTank_OnSpawn_Patch
 		{
-			public static void Postfix(OxidizerTank __instance) => __instance.gameObject.AddOrGet<StorageSyncer>();
+			public static void Postfix(OxidizerTank __instance)
+			{
+				if (__instance != null && __instance.gameObject != null)
+					__instance.gameObject.AddOrGet<StorageSyncer>();
+			}
 		}
 
 		[HarmonyPatch(typeof(RoboPilotModule), "OnSpawn")]

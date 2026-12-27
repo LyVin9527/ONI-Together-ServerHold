@@ -11,47 +11,49 @@ namespace Shared.SharedUniverse
         public readonly string? FromOwner;
         public readonly string? ToOwner;
 
-        public FlyingInterior(int worldId, string? fromOwner, string? toOwner)
+        public readonly string? OriginOwner;
+
+        public FlyingInterior(int worldId, string? fromOwner, string? toOwner, string? originOwner = null)
         {
             WorldId = worldId;
+            OriginOwner = string.IsNullOrEmpty(originOwner) ? null : originOwner;
             FromOwner = string.IsNullOrEmpty(fromOwner) ? null : fromOwner;
             ToOwner = string.IsNullOrEmpty(toOwner) ? null : toOwner;
         }
 
-        public bool HasOwner => FromOwner != null || ToOwner != null;
+        public bool HasOwner => FlyingInteriorRules.OwnerOf(this) != null;
     }
 
-    /// <summary>
-    /// A docked rocket interior stands still with the planet it is on. In flight it is on no planet, so it is tied to the
-    /// owners of the planet it left and the one it flies to: otherwise the crew of an offline player keeps breathing and
-    /// eating while the rocket waits above a frozen planet it may not land on.
-    /// </summary>
     public static class FlyingInteriorRules
     {
-        /// <summary>
-        /// The interiors that are frozen together with the planets of a player who just left: every rocket on its way to
-        /// one of them, and every rocket that came from one unless it flies to another player who is still here (it can land there).
-        /// </summary>
-        public static List<int> FreezeWith(string? leaver, IEnumerable<FlyingInterior>? flying, Func<string, bool> isOnline)
+        // U60 appends each new departure planet once. Never sort or dereference the pad Ref.
+        public static int Origin(IEnumerable<int>? launchWorlds, int fallback = -1)
         {
-            var result = new List<int>();
-            if (string.IsNullOrEmpty(leaver) || flying == null)
-                return result;
-            foreach (var interior in flying)
-            {
-                bool bound = Same(interior.ToOwner, leaver);
-                bool left = Same(interior.FromOwner, leaver) && (interior.ToOwner == null || !isOnline(interior.ToOwner));
-                if (bound || left)
-                    result.Add(interior.WorldId);
-            }
-            return result;
+            if (launchWorlds != null)
+                foreach (int world in launchWorlds) return world;
+            return fallback;
         }
 
-        /// <summary>
-        /// The player who owns a flying rocket interior: the owner of the planet it launched from,
-        /// or the owner of its destination planet when launched from an unclaimed asteroid.
-        /// </summary>
-        public static string? OwnerOf(FlyingInterior interior) => interior.FromOwner ?? interior.ToOwner;
+        public static List<int> FreezeWith(string? leaver, IEnumerable<FlyingInterior>? flying) => PauseWith(leaver, flying);
+
+        public static string? OwnerOf(FlyingInterior interior) => interior.OriginOwner ?? interior.FromOwner ?? interior.ToOwner;
+
+        /// <summary>Every rocket simulation tick is held while its interior world is frozen.</summary>
+        public static bool ShouldRunRocketSimulation(bool interiorWorldPaused) => !interiorWorldPaused;
+
+        /// <summary>Moves a Unity-time flight stamp past time spent frozen so the rocket resumes at the same visual phase.</summary>
+        public static float ShiftFlightTimestamp(float timestamp, double pausedSeconds)
+        {
+            if (double.IsNaN(pausedSeconds) || double.IsInfinity(pausedSeconds) || pausedSeconds <= 0.0)
+                return timestamp;
+
+            double shifted = timestamp + pausedSeconds;
+            if (shifted > float.MaxValue)
+                return float.MaxValue;
+            if (shifted < -float.MaxValue)
+                return -float.MaxValue;
+            return (float)shifted;
+        }
 
         /// <summary>
         /// The flying rocket interiors that pause together when <paramref name="owner"/> manually pauses their planet.
@@ -69,22 +71,7 @@ namespace Shared.SharedUniverse
             return result;
         }
 
-        /// <summary>
-        /// The interiors that run again when a planet of this player does. One between planets nobody owns is always among them:
-        /// it was given another destination, or a planet was given up, while it was frozen, and no owner would wake it any more.
-        /// </summary>
-        public static List<int> ResumeWith(string? owner, IEnumerable<FlyingInterior>? flying)
-        {
-            var result = new List<int>();
-            if (string.IsNullOrEmpty(owner) || flying == null)
-                return result;
-            foreach (var interior in flying)
-            {
-                if (!interior.HasOwner || Same(interior.FromOwner, owner) || Same(interior.ToOwner, owner))
-                    result.Add(interior.WorldId);
-            }
-            return result;
-        }
+        public static List<int> ResumeWith(string? owner, IEnumerable<FlyingInterior>? flying) => PauseWith(owner, flying);
 
         private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.Ordinal);
     }

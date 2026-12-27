@@ -212,7 +212,7 @@ namespace ONI_Together.Networking.Packets.World
 
 				var traveler = go.GetComponent<ClusterTraveler>();
 				if (traveler != null && MovePotentialField != null)
-					MovePotentialField.SetValue(traveler, Mathf.Clamp(MoveProgress, 0f, 10f));
+					MovePotentialField.SetValue(traveler, Shared.Rockets.HazardProgress.Clamp(MoveProgress));
 
 				if (kind == ClusterHazardKind.MeteorShower)
 				{

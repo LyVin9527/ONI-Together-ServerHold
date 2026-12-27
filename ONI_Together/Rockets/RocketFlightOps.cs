@@ -117,6 +117,7 @@ namespace ONI_Together.Rockets
 			switch (op.Kind)
 			{
 				case FlightOpKind.Launch:
+					if (SharedUniverse.WorldTimelineService.LaunchBlocked(craft)) return "发射台所在星球已暂停。";
 					if (craft.Status != Clustercraft.CraftStatus.Grounded)
 						return $"not on the ground ({craft.Status})";
 					if (selector == null || selector.IsAtDestination())

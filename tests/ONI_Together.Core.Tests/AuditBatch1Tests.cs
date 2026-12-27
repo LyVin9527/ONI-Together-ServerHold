@@ -12,6 +12,7 @@ internal static class AuditBatch1Tests
 {
     public static readonly (string Name, System.Action Run)[] All =
     {
+        ("R1-07: a deployed lander is not also restored inside its module", DeployedLander),
         ("AUD1 S7-02: goods sent away since the checkpoint are not restored a second time", GoodsSentAwayAreLeftOut),
         ("AUD1 S7-02: a pile of which only the rest was sent away comes back without that rest", RestOfAPileSentAway),
         ("AUD1 S7-02: goods brought in since the checkpoint are reported as lost", GoodsBroughtInAreReported),
@@ -70,6 +71,18 @@ internal static class AuditBatch1Tests
     private static int NetIdOf(SaveLoadRootRecord rec) => rec.TryReadNetworkIdentityNetId(out int id) ? id : 0;
 
     private static int StoredCount(SaveLoadRootRecord locker) => BitConverter.ToInt32(locker.FindComponent("Storage")!.RawBytes, 10);
+
+    private static void DeployedLander()
+    {
+        byte[] hist = Save(Protocol28WorldTimelineTests.MakeEntityWithInlineStorage("Module", 3f, 2f, 600, 601, "ScoutLander"));
+        byte[] live = Save(Entity("ScoutLander", 10f, 601, 300));
+        var extract = Extract(live, hist);
+        AssertEqual(0, StoredCount(Records(extract.EntityGroups, "Module")[0]));
+        var output = SpliceOk(live, hist, out var result);
+        AssertEqual("ScoutLander", result.CrossedItems.LeftOut.Single());
+        AssertEqual(0, StoredCount(Records(output.Ksav.Groups, "Module")[0]));
+        AssertEqual(1, Records(output.Ksav.Groups, "ScoutLander").Count);
+    }
 
     private static void GoodsSentAwayAreLeftOut()
     {
@@ -304,7 +317,7 @@ internal static class AuditBatch1Tests
         AssertTrue(QuickCheckpointRules.IsWorkFile("cp_auto_20261222_101010_c0823_p10.sav.tmp"));
         AssertFalse(QuickCheckpointRules.IsWorkFile("cp_auto_20261222_101010_c0823_p10.sav"));
         AssertFalse(QuickCheckpointRules.IsWorkFile("cp_presl_20261222_101010_c0823_p10.sav.json"));
-        AssertFalse(QuickCheckpointRules.IsWorkFile("Colony.sav"));
+        AssertFalse(QuickCheckpointRules.IsWorkFile("至冬.sav"));
         AssertFalse(QuickCheckpointRules.IsWorkFile(null));
     }
 

@@ -73,6 +73,7 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 		internal static bool NeedsEchoToSender(int configHash)
 		{
 			return configHash == SidescreenButtonHash
+				|| configHash == TinkerAllowedHash // The bulk tool defers this absolute setting to the host.
 				|| configHash == FireTemporalTearHash
 				|| configHash == GeneShufflerCompleteHash
 				|| configHash == TravelTubeWaxHash
@@ -179,9 +180,12 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 				var compostable = go.GetComponent<Compostable>();
 				if (compostable == null) return false;
 				bool wantMarked = packet.Value > 0.5f;
-				if (compostable.isMarkedForCompost != wantMarked)
-					compostable.OnToggleCompost();
-				return true;
+				if (compostable.isMarkedForCompost == wantMarked) return true;
+				var prefab = wantMarked ? compostable.compostPrefab : compostable.originalPrefab;
+				if (prefab == null || !go.TryGetComponent<Pickupable>(out var pickup)) return false;
+				// U60's callback also selects the replacement next frame, stealing the host's selection.
+				if (wantMarked && pickup.storage != null) pickup.storage.Drop(go);
+				return EntitySplitter.Split(pickup, pickup.TotalAmount, prefab) != null;
 			}
 
 			if (hash == DemolishableHash)

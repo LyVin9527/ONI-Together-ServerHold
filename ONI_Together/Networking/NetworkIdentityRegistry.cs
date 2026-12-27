@@ -44,7 +44,7 @@ namespace ONI_Together.Networking
 			do
 			{
 				id = Guid.NewGuid().GetHashCode() + attempt++;
-			} while (identities.ContainsKey(id));
+			} while (id == 0 || identities.ContainsKey(id));
 
 			identities[id] = entity;
 			return id;
@@ -106,6 +106,13 @@ namespace ONI_Together.Networking
 			}
 			else if (!ReferenceEquals(existing, entity))
 			{
+				// Modules move. Never re-key a flying stack from its off-grid cell.
+				if (Shared.Rockets.RocketNetId.NeedsFreshId(MultiplayerSession.IsHost, entity.GetComponent<RocketModuleCluster>() != null, true))
+				{
+					shadowed.Remove(netId, entity);
+					entity.NetId = Register(entity);
+					return;
+				}
 				shadowed.Add(netId, entity);
 			}
 		}
@@ -252,6 +259,14 @@ namespace ONI_Together.Networking
 					int shared = other.NetId;
 					if (!identities.TryGetValue(shared, out var holder) || holder == null || ReferenceEquals(holder, other)
 						|| holder.IsNullOrDestroyed() || holder.GetComponent<Building>() == null) continue;
+					if (other.GetComponent<RocketModuleCluster>() != null)
+					{
+						// Server startup runs before the session's IsHost flag is established.
+						other.OverrideNetId(Register(other));
+						healed++;
+						continue;
+					}
+					if (holder.GetComponent<RocketModuleCluster>() != null) continue;
 					int holderOwn = NetIdHelper.GetDeterministicBuildingId(holder.gameObject);
 					int otherOwn = NetIdHelper.GetDeterministicBuildingId(other.gameObject);
 					switch (Shared.Sync.NetIdCollisionRule.Decide(shared, holderOwn, otherOwn, identities.ContainsKey))

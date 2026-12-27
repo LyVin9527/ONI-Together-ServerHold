@@ -65,6 +65,8 @@ namespace ONI_Together.SharedUniverse
 						continue;
 					if (craft.TryGetComponent<RocketClusterDestinationSelector>(out var selector) && selector.m_launchPad != null)
 						refs.AddPads(selector.m_launchPad.Values, rect);
+					if (selector != null && selector.m_prevLaunchPad != null)
+						refs.AddPads(new[] { selector.m_prevLaunchPad }, rect);
 					if (craft.ModuleInterface != null && craft.ModuleInterface.preferredLaunchPad != null)
 						refs.AddPads(craft.ModuleInterface.preferredLaunchPad.Values, rect);
 				}

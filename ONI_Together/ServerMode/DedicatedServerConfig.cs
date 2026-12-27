@@ -25,6 +25,8 @@ namespace ONI_Together.ServerMode
         private static DedicatedServerConfigData _current = new DedicatedServerConfigData();
         private static bool _loaded;
         private static string _loadedPath = string.Empty;
+        private static bool _newGamePending;
+        private static string? _loadedColonyPath;
 
         private static readonly bool CachedDedicatedCmdArg = DetectCommandLineFlag("--dedicated-server");
         private static readonly string? CachedRunHomeArg = DetectRunHomeCommandLineArg();
@@ -65,6 +67,60 @@ namespace ONI_Together.ServerMode
         public static bool IsDedicatedProcess =>
             HasDedicatedLaunchFlag
             || (Configuration.Instance?.Host?.Server?.DedicatedServer ?? false);
+
+        /// <summary>
+        /// The dedicated server's selected save remains authoritative if Klei changes its preference path while loading an
+        /// autosave. Listen servers keep using Klei's active path.
+        /// </summary>
+        public static string? GetActiveSavePath()
+        {
+            string? gamePath = SaveLoader.GetActiveSaveFilePath();
+            if (!IsDedicatedProcess)
+                return gamePath;
+
+            return DedicatedSavePathRules.ResolveActivePath(Current.SavePath, gamePath,
+                isDedicatedServer: true, newGamePending: _newGamePending, loadedColonyPath: _loadedColonyPath);
+        }
+
+        /// <summary>Record an explicitly selected dedicated colony path as an absolute path for future boots.</summary>
+        internal static string PinSavePath(string path)
+        {
+            string fullPath = Path.GetFullPath(path);
+            if (!IsDedicatedProcess)
+                return fullPath;
+
+            _newGamePending = false;
+            _loadedColonyPath = fullPath;
+            var cfg = Current;
+            if (!string.Equals(cfg.SavePath, fullPath, StringComparison.OrdinalIgnoreCase))
+            {
+                cfg.SavePath = fullPath;
+                Save();
+            }
+            return fullPath;
+        }
+
+        /// <summary>Keep the prior selection until a successfully written first save can replace it.</summary>
+        internal static void MarkNewGamePending()
+        {
+            if (!IsDedicatedProcess)
+                return;
+
+            _newGamePending = true;
+            _loadedColonyPath = null;
+        }
+
+        /// <summary>First non-autosave of a newly generated colony establishes its durable dedicated path.</summary>
+        internal static void PinFirstSavePath(string? path, bool isAutoSave, string? gameActivePath)
+        {
+            if (!IsDedicatedProcess || _loadedColonyPath != null)
+                return;
+
+            var cfg = Current;
+            if (DedicatedSavePathRules.ShouldPinFirstSave(cfg.SavePath, path, gameActivePath,
+                isDedicatedServer: true, isAutoSave: isAutoSave, newGamePending: _newGamePending))
+                PinSavePath(path!);
+        }
 
         /// <summary>
         /// Early headless audio check usable during mod/FMOD startup before a session is hosted.

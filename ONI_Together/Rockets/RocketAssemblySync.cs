@@ -21,6 +21,14 @@ namespace ONI_Together.Rockets
 	{
 		/// <summary>Client: replaying a host op or creating a host-announced world; the redirect prefixes let the call through.</summary>
 		internal static int HostDirected;
+		internal static int InCleanUp;
+
+		internal static void ResetRemovals()
+		{
+			ReorderableBuilding.toBeRemoved?.Clear();
+			OwnedDestroys.Clear();
+			InCleanUp = 0;
+		}
 
 		/// <summary>Host: running a client's request (the active-world placement rule is lifted, see <see cref="AnyWorldPlacement"/>).</summary>
 		internal static int ServingRequest;
@@ -69,8 +77,17 @@ namespace ONI_Together.Rockets
 
 		// --- client: a side-screen call becomes a request ---
 
+		internal static bool AwaitingModuleId(NetworkIdentity identity)
+		{
+			if (!MultiplayerSession.IsClient || identity == null || identity.GetComponent<RocketModuleCluster>() == null
+				|| !NetworkIdentityRegistry.TryGetOtherLiveHolder(identity.NetId, identity, out _)) return false;
+			RocketCraftStateSync.NoteLocalChange();
+			return true;
+		}
+
 		internal static void Request(RocketOpKind kind, GameObject target, BuildingDef def, IList<Tag> materials)
 		{
+			if (target != null && AwaitingModuleId(target.GetComponent<NetworkIdentity>())) return;
 			RocketSyncRunner.Ensure();
 			var op = new RocketModuleOp
 			{
@@ -248,6 +265,8 @@ namespace ONI_Together.Rockets
 			return go != null && OwnedDestroys.Count > 0 && OwnedDestroys.ContainsKey(go.GetInstanceID());
 		}
 
+		internal static void CancelDestruction(GameObject module) => OwnedDestroys.Remove(module.GetInstanceID());
+
 		internal static void PruneOwnedDestroys()
 		{
 			if (OwnedDestroys.Count == 0)
@@ -413,7 +432,7 @@ namespace ONI_Together.Rockets
 			bool pad = kind == RocketOpKind.AddBase;
 			if (netId != 0 && NetworkIdentityRegistry.TryGetGameObject(netId, out var go) && go != null && Fits(go, pad))
 				return go;
-			if (Grid.IsValidCell(cell))
+			if (RocketTargetRules.MayUseCell(kind, netId) && Grid.IsValidCell(cell))
 			{
 				var at = Grid.Objects[cell, (int)ObjectLayer.Building];
 				if (at != null && Fits(at, pad))

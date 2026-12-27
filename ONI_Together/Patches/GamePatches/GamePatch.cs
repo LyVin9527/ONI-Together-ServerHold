@@ -35,6 +35,8 @@ namespace ONI_Together.Patches.GamePatches
             ONI_Together.Networking.Packets.Tools.Build.BuildCompletePacket.ResetOnLevelLoad();
             CellDeltaSyncer.ResetOnLevelLoad();
             ONI_Together.Networking.Synchronization.SimEdge.ResetOnLevelLoad();
+            ONI_Together.Patches.World.SimLiquidTargetGuard.ResetOnLevelLoad();
+            ONI_Together.Patches.World.SimCellOccupierPropertyBarrier.ResetOnLevelLoad();
             StorageReconciler.ResetOnLevelLoad();
             ONI_Together.Scripts.Buildings.ClientReceiver_Operational.ResetOnLevelLoad();
             AnimSyncCoordinator.ResetOnLevelLoad();

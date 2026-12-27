@@ -10,12 +10,14 @@ namespace ONI_Together.Rockets
 	/// <summary>What a rocket op's prefix saw before the game's method ran (the target can move or go during the call).</summary>
 	internal struct RocketOpState
 	{
+		public GameObject Target;
 		public bool Instant;
 		public int TargetNetId;
 		public int TargetCell;
 
 		public static RocketOpState Capture(RocketOpKind kind, GameObject target) => new RocketOpState
 		{
+			Target = target,
 			Instant = RocketAssemblySync.LocalInstant(kind),
 			TargetNetId = RocketAssemblySync.NetIdOf(target),
 			TargetCell = target != null ? Grid.PosToCell(target) : -1,
@@ -49,6 +51,26 @@ namespace ONI_Together.Rockets
 				if (saveRoot != null)
 					ONI_Together.Misc.Utils.TryDeclareOptionalComponent<NetworkIdentity>(saveRoot);
 				__result.AddOrGet<NetworkIdentity>();
+			}
+		}
+
+		// AddBaseModule activates the craft before linking the engine. Never inspect it synchronously.
+		[HarmonyPatch(typeof(Clustercraft), nameof(Clustercraft.OnSpawn))]
+		internal static class CheckEmptyCraft
+		{
+			public static void Postfix(Clustercraft __instance)
+			{
+				if (__instance != null && __instance.ModuleInterface != null && __instance.ModuleInterface.ClusterModules?.Count == 0)
+					__instance.StartCoroutine(DeleteIfStillEmpty(__instance));
+			}
+
+			private static System.Collections.IEnumerator DeleteIfStillEmpty(Clustercraft craft)
+			{
+				yield return null;
+				yield return null;
+				if (craft != null && craft.ModuleInterface != null && craft.ModuleInterface.ClusterModules?.Count == 0
+					&& (craft.ModuleInterface.modules?.Count ?? 0) == 0 && craft.GetComponent<WorldContainer>() == null)
+					craft.gameObject.DeleteObject();
 			}
 		}
 
@@ -113,10 +135,13 @@ namespace ONI_Together.Rockets
 				return false;
 			}
 
-			public static void Postfix(ReorderableBuilding __instance, BuildingDef toModule, IList<Tag> materials, GameObject __result, RocketOpState __state)
+			public static void Postfix(BuildingDef toModule, IList<Tag> materials, GameObject __result, RocketOpState __state)
 			{
-				if (__instance == null) return;
-				RocketAssemblySync.OnHostApplied(RocketOpKind.Convert, __state.TargetNetId, __state.TargetCell, __instance.gameObject, toModule, materials, __result, __state.Instant);
+				if (__result == null && !__state.Instant && __state.Target != null)
+					RocketAssemblySync.CancelDestruction(__state.Target);
+				// A destroyed target still has an op to replay. Only a skipped capture has a CLR null.
+				if (ReferenceEquals(__state.Target, null)) return;
+				RocketAssemblySync.OnHostApplied(RocketOpKind.Convert, __state.TargetNetId, __state.TargetCell, __state.Target, toModule, materials, __result, __state.Instant);
 			}
 		}
 
@@ -138,6 +163,39 @@ namespace ONI_Together.Rockets
 						list.RemoveAt(i);
 				}
 			}
+
+			private static float nextWarning;
+
+			public static System.Exception Finalizer(System.Exception __exception)
+			{
+				if (__exception == null) return null;
+				ReorderableBuilding.toBeRemoved?.Clear();
+				if (Time.realtimeSinceStartup >= nextWarning)
+				{
+					nextWarning = Time.realtimeSinceStartup + 30f;
+					DebugTools.DebugConsole.LogWarning($"[Rockets] Cleared broken removal queue: {__exception}");
+				}
+				return null;
+			}
+		}
+
+		[HarmonyPatch(typeof(Game), nameof(Game.OnPrefabInit))]
+		internal static class ResetRemovalQueue
+		{
+			public static void Prefix() => RocketAssemblySync.ResetRemovals();
+		}
+
+		[HarmonyPatch(typeof(ReorderableBuilding), "OnCancel")]
+		internal static class RedirectCancel
+		{
+			public static bool Prefix() => !RocketAssemblySync.ClientMustRedirect;
+		}
+
+		[HarmonyPatch(typeof(ReorderableBuilding), nameof(ReorderableBuilding.OnCleanUp))]
+		internal static class TrackCleanup
+		{
+			public static void Prefix() => RocketAssemblySync.InCleanUp++;
+			public static void Finalizer() => RocketAssemblySync.InCleanUp--;
 		}
 
 		[HarmonyPatch(typeof(ReorderableBuilding), nameof(ReorderableBuilding.RemoveModule))]
@@ -145,11 +203,11 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ReorderableBuilding __instance, out RocketOpState __state)
 			{
-				if (__instance == null)
-				{
-					__state = default;
+				__state = default;
+				if (__instance == null) return false;
+				if (RocketAssemblySync.InCleanUp > 0 && RocketSyncSwitch.On &&
+					(SharedUniverse.WorldImmigrationState.IsClientRoleNow() || RocketAssemblySync.OwnsDestruction(__instance.gameObject)))
 					return false;
-				}
 				__state = RocketOpState.Capture(RocketOpKind.Remove, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 				{
@@ -160,10 +218,10 @@ namespace ONI_Together.Rockets
 				return false;
 			}
 
-			public static void Postfix(ReorderableBuilding __instance, RocketOpState __state)
+			public static void Postfix(RocketOpState __state)
 			{
-				if (__instance == null) return;
-				RocketAssemblySync.OnHostApplied(RocketOpKind.Remove, __state.TargetNetId, __state.TargetCell, __instance.gameObject, null, null, null, __state.Instant);
+				if (ReferenceEquals(__state.Target, null)) return;
+				RocketAssemblySync.OnHostApplied(RocketOpKind.Remove, __state.TargetNetId, __state.TargetCell, __state.Target, null, null, null, __state.Instant);
 			}
 		}
 
@@ -235,13 +293,19 @@ namespace ONI_Together.Rockets
 		[HarmonyPatch(typeof(CraftModuleInterface), nameof(CraftModuleInterface.AddModule))]
 		internal static class CraftModuleInterface_AddModule_Patch
 		{
-			public static void Postfix(CraftModuleInterface __instance) => RocketCraftStateSync.MarkDirty(__instance.GetComponent<Clustercraft>());
+			public static void Postfix(CraftModuleInterface __instance)
+			{
+				if (__instance != null) RocketCraftStateSync.MarkDirty(__instance.GetComponent<Clustercraft>());
+			}
 		}
 
 		[HarmonyPatch(typeof(CraftModuleInterface), nameof(CraftModuleInterface.RemoveModule))]
 		internal static class CraftModuleInterface_RemoveModule_Patch
 		{
-			public static void Postfix(CraftModuleInterface __instance) => RocketCraftStateSync.MarkDirty(__instance.GetComponent<Clustercraft>());
+			public static void Postfix(CraftModuleInterface __instance)
+			{
+				if (__instance != null) RocketCraftStateSync.MarkDirty(__instance.GetComponent<Clustercraft>());
+			}
 		}
 
 		// --- interior worlds ---
@@ -258,6 +322,35 @@ namespace ONI_Together.Rockets
 					return true;
 				__result = existing;
 				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(ClustercraftExteriorDoor), "PairWithInteriorDoor")]
+		internal static class PairWhenReady
+		{
+			public static bool Prefix(ClustercraftExteriorDoor __instance)
+			{
+				if (__instance == null) return false;
+				int target = __instance.targetWorldId;
+				bool client = SharedUniverse.WorldImmigrationState.IsClientRoleNow();
+				if (InteriorPairRules.MayPairNow(client, target,
+					client && target >= 0 && RocketInteriorSync.FindInteriorDoor(target) != null)) return true;
+				// The template callback usually pairs these. A save-load spawn may have no callback.
+				__instance.StartCoroutine(PairAfterSpawn(__instance, target));
+				return false;
+			}
+
+			private static System.Collections.IEnumerator PairAfterSpawn(ClustercraftExteriorDoor door, int target)
+			{
+				float deadline = Time.realtimeSinceStartup + 5f;
+				while (Time.realtimeSinceStartup < deadline)
+				{
+					yield return null;
+					if (door == null || door.targetWorldId != target || door.HasTargetWorld()) yield break;
+					if (RocketInteriorSync.FindInteriorDoor(target) == null) continue;
+					door.PairWithInteriorDoor();
+					yield break;
+				}
 			}
 		}
 

@@ -349,7 +349,7 @@ namespace ONI_Together.ServerMode
                     if (ok)
                     {
                         broadcastPublic = true;
-                        publicNotice = $"[Server] 管理员 {actor} 发起单星回档 w{targetWorld} -> {targetFile}";
+                        publicNotice = $"[Server] 管理员 {actor}：{rbMsg}";
                     }
                     return rbMsg;
                 }

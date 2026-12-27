@@ -10,12 +10,15 @@ namespace ONI_Together.Patches.World
         {
             using var _ = Profiler.Scope();
 
-            if (__instance.partnerReceiver != null)
-                return true;
+            if (__instance == null || __instance.gameObject == null || ClusterManager.Instance == null)
+                return false;
 
             WorldContainer world = ClusterManager.Instance.GetWorld(__instance.gameObject.GetMyWorldId());
             if (world == null)
-                return false;
+            {
+                bool found = __instance.TryGetComponent<ClustercraftExteriorDoor>(out var door) && door != null;
+                return Shared.Rockets.ConduitPartnerRules.MayFindOffGrid(found, found && door.HasTargetWorld());
+            }
 
             if (world.IsModuleInterior)
             {

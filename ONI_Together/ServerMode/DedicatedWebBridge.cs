@@ -546,7 +546,7 @@ namespace ONI_Together.ServerMode
             string savePath = string.Empty;
             if (hasActiveColony)
             {
-                try { savePath = SaveLoader.GetActiveSaveFilePath() ?? string.Empty; }
+                try { savePath = DedicatedServerConfig.GetActiveSavePath() ?? string.Empty; }
                 catch { }
             }
 
@@ -1530,6 +1530,7 @@ namespace ONI_Together.ServerMode
             if (!resolvedSave!.EndsWith(".sav", StringComparison.OrdinalIgnoreCase))
                 return SerializeError($"invalid_save_extension: {resolvedSave}");
 
+            string selectedSavePath = System.IO.Path.GetFullPath(resolvedSave!);
             var cfg = DedicatedServerConfig.LoadOrCreate(createIfMissing: true);
             if (dto.Port.HasValue && dto.Port.Value >= 1 && dto.Port.Value <= 65535)
                 cfg.Port = dto.Port.Value;
@@ -1546,17 +1547,19 @@ namespace ONI_Together.ServerMode
             _saveLoadPending = true;
             DedicatedServerBootstrap.MarkManualBootHandled();
             MultiplayerSession.ShouldHostAfterLoad = autoStartHost;
-            KCrashReporter.MOST_RECENT_SAVEFILE = resolvedSave;
-            SaveLoader.SetActiveSaveFilePath(resolvedSave);
+            KCrashReporter.MOST_RECENT_SAVEFILE = selectedSavePath;
+            // Match the bootstrap path: Klei may otherwise move an autosave-backed load to the runtime save prefix.
+            HostLoadRecovery.ExpectedActivePath = selectedSavePath;
+            SaveLoader.SetActiveSaveFilePath(selectedSavePath);
 
-            DebugConsole.Log($"[DedicatedWebBridge] Loading save '{resolvedSave}' (port={cfg.Port}, maxPlayers={cfg.MaxPlayers}, autoStartHost={autoStartHost}).");
+            DebugConsole.Log($"[DedicatedWebBridge] Loading save '{selectedSavePath}' (port={cfg.Port}, maxPlayers={cfg.MaxPlayers}, autoStartHost={autoStartHost}).");
             CoroutineRunner.RunOne(DeferredLoadBackendScene());
 
             return JsonConvert.SerializeObject(new
             {
                 ok = true,
                 state = "loading",
-                savePath = resolvedSave,
+                savePath = selectedSavePath,
                 port = cfg.Port,
                 maxPlayers = cfg.MaxPlayers,
             }, JsonSettings);
@@ -1598,7 +1601,7 @@ namespace ONI_Together.ServerMode
             string savePath = string.Empty;
             if (hasActiveColony)
             {
-                try { savePath = SaveLoader.GetActiveSaveFilePath() ?? string.Empty; }
+                try { savePath = DedicatedServerConfig.GetActiveSavePath() ?? string.Empty; }
                 catch { }
             }
 

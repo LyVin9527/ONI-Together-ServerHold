@@ -192,7 +192,7 @@ namespace ONI_Together.ServerMode
 			body.AddChild(new PLabel("Intro")
 			{
 				Text = _singleWorldMode
-					? "单星独立回档：仅把所选星球回退至历史检查点，其他玩家的星球完全保留当前最新进度（全员短暂重载 ~5 秒）。\n安全校验：若历史档之后有复制人或火箭跨出/跨入该星，会自动拦截以防刷人或丢人。"
+					? "单星回档会保留其他星球的当前进度。有关联火箭时，火箭和内舱会一起回档，全员预计重载约 5 秒。\n复制人登船或下船不影响回档。跨星转移或内舱布局变化时，请选用变动后的检查点。"
 					: (string)SM.QUICK_SL_DIALOG_INTRO,
 				TextStyle = PUITuning.Fonts.TextLightStyle,
 				TextAlignment = TextAnchor.MiddleLeft,
@@ -289,7 +289,7 @@ namespace ONI_Together.ServerMode
 				var latest = checkpoints[0];
 				string latestLabel = FormatCheckpointRowLabel(latest, _singleWorldMode, _selectedWorldId);
 				string btnText = _singleWorldMode
-					? $"一键仅回档「{targetWorldName}」到最新：{latestLabel}"
+					? $"回档「{targetWorldName}」到最新：{latestLabel}"
 					: string.Format(SM.QUICK_SL_LOAD_LATEST_BUTTON, latestLabel);
 				body.AddChild(MakeButton("LoadLatestBtn", btnText,
 					pink: true, enabled: !QuickCheckpointService.IsReloading && !IsClientRollbackPending, onClick: () =>
@@ -313,8 +313,14 @@ namespace ONI_Together.ServerMode
 					FlexSize = new Vector2(1f, 0f),
 				};
 				string label = FormatCheckpointRowLabel(_pendingConfirm, _singleWorldMode, _selectedWorldId);
+				var planet = _singleWorldMode && _selectedWorldId >= 0 && ClusterManager.Instance != null
+					? ClusterManager.Instance.GetWorld(_selectedWorldId) : null;
+				bool withRocket = planet != null && LiveWorldSwapService.HasRocketOnWorld(new WorldRect(
+					planet.id, planet.WorldOffset.x, planet.WorldOffset.y, planet.WorldSize.x, planet.WorldSize.y), out _);
 				string confirmText = _singleWorldMode
-					? $"确认仅回档星球「{targetWorldName}」至 {label}？\n其他玩家的星球会保持当前最新状态不回退；主机将先备份实时快照再执行拼接重载。"
+					? $"确认回档「{targetWorldName}」至 {label}？\n"
+						+ (withRocket ? "将连同关联火箭一起回档，全员预计重载约 5 秒。" : "主机会先备份并核对关联火箭。")
+						+ "其他玩家的星球进度不受影响。"
 					: string.Format(SM.QUICK_SL_CONFIRM_TEXT, label);
 				confirmPanel.AddChild(new PLabel("ConfirmText")
 				{
@@ -365,7 +371,7 @@ namespace ONI_Together.ServerMode
 					}
 					else
 					{
-						string fullPath = System.IO.Path.Combine(QuickCheckpointService.GetCheckpointDir() ?? string.Empty, target.FileName);
+						string fullPath = QuickCheckpointService.FindCheckpoint(target.FileName);
 						if (!QuickCheckpointService.ReloadCheckpoint(fullPath, out string err))
 						{
 							_pendingConfirm = null;

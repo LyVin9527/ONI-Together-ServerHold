@@ -294,9 +294,9 @@ namespace ONI_Together.Patches.KleiPatches
 
 				try
 				{
-					if (!MultiplayerSession.InActiveSession)
-						return true;
-					if (__instance.IsNullOrDestroyed() || !__instance.enabled) return CanPlayAnims;
+					if (__instance.IsNullOrDestroyed()) return false;
+					if (!MultiplayerSession.InActiveSession) return true;
+					if (!__instance.enabled) return CanPlayAnims;
 
 					if (MultiplayerSession.IsHost && !nested)
 						SendSingleAnimPacketToClients(__instance, false, anim_name, mode, speed, time_offset);
@@ -322,9 +322,9 @@ namespace ONI_Together.Patches.KleiPatches
 
 				try
 				{
-					if (!MultiplayerSession.InActiveSession)
-						return true;
-					if (__instance.IsNullOrDestroyed() || !__instance.enabled) return CanPlayAnims;
+					if (__instance.IsNullOrDestroyed()) return false;
+					if (!MultiplayerSession.InActiveSession) return true;
+					if (!__instance.enabled) return CanPlayAnims;
 					if (MultiplayerSession.IsHost && !nested)
 						SendAnimPacketToClients(__instance, false, anim_names, mode);
 					return CanPlayForInstance(__instance);
@@ -349,9 +349,9 @@ namespace ONI_Together.Patches.KleiPatches
 
 				try
 				{
-					if (!MultiplayerSession.InActiveSession)
-						return true;
-					if (__instance.IsNullOrDestroyed() || !__instance.enabled) return CanPlayAnims;
+					if (__instance.IsNullOrDestroyed()) return false;
+					if (!MultiplayerSession.InActiveSession) return true;
+					if (!__instance.enabled) return CanPlayAnims;
 					if (MultiplayerSession.IsHost && !nested)
 						SendSingleAnimPacketToClients(__instance, true, anim_name, mode, speed, time_offset);
 					return CanPlayForInstance(__instance);

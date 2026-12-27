@@ -238,6 +238,19 @@ static class RocketTests
         locals[2].NetId = 12;
         Equal(1, CraftMatcher.FindLocal(host, locals));
         Equal(-1, CraftMatcher.FindLocal(host, new List<CraftState> { Craft(5, (900, "Engine", 3)) }));
+
+        var flying = Craft(20, (-1, "Engine", 31));
+        flying.Status = CraftStatusCode.InFlight;
+        var other = Craft(21, (-1, "Engine", 32));
+        var same = Craft(22, (-1, "Engine", 31));
+        var ships = new List<CraftState> { other, same };
+        Equal(1, CraftMatcher.FindLocal(flying, ships));
+        same.Modules[0].NetId = 90;
+        Equal(-1, CraftMatcher.FindLocal(flying, ships));
+        flying.HasInterior = other.HasInterior = same.HasInterior = true;
+        flying.Interior = same.Interior = Spec();
+        other.Interior = Spec(id: 19);
+        Equal(1, CraftMatcher.FindLocal(flying, ships));
     }
 
     private static byte[] Bytes(System.Action<BinaryWriter> write)

@@ -385,8 +385,12 @@ internal static class AuditBatch4Tests
         string resolver = source[start..end];
         AssertTrue(source[..start].Contains("ReferenceEquals(go, SaveGame.Instance.gameObject)"));
         int global = resolver.IndexOf("IsGlobalManagerObject(go)", StringComparison.Ordinal);
-        AssertTrue(global >= 0 && global < resolver.IndexOf("go.GetMyWorldId()", StringComparison.Ordinal));
-        AssertTrue(!resolver.Contains("Grid.PosToCell") && !resolver.Contains("StandsSomewhere"));
+        int physical = resolver.IndexOf("PhysicalWorldId(go)", StringComparison.Ordinal);
+        int storedMinion = resolver.IndexOf("TryGetComponent<StoredMinionIdentity>", StringComparison.Ordinal);
+        int posToCell = resolver.IndexOf("Grid.PosToCell", StringComparison.Ordinal);
+        AssertTrue(global >= 0 && physical > global && global < resolver.IndexOf("go.GetMyWorldId()", StringComparison.Ordinal));
+        AssertTrue(storedMinion > global && (posToCell < 0 || posToCell > storedMinion));
+        AssertTrue(!resolver.Contains("StandsSomewhere"));
         AssertTrue(resolver.Contains("RectTransform") && resolver.Contains("eq.isEquipped"));
         AssertTrue(resolver.IndexOf("TryGetComponent<WorldContainer>", StringComparison.Ordinal) <
             resolver.IndexOf("TryGetComponent<ClusterGridEntity>", StringComparison.Ordinal));

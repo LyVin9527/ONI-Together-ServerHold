@@ -157,7 +157,7 @@ namespace ONI_Together.SharedUniverse
 			for (int i = 0; i < entries.Count; i++)
 			{
 				var e = entries[i];
-				if (e.PendingTimeShiftSeconds > 0.01)
+				if (System.Math.Abs(e.PendingTimeShiftSeconds) > 0.01)
 				{
 					double shift = e.PendingTimeShiftSeconds;
 					if (Model.TryGetEntry(e.WorldId, out var liveEntry) && liveEntry != null)
@@ -169,6 +169,17 @@ namespace ONI_Together.SharedUniverse
 				}
 			}
 			WorldTimelineService.ClearPreShiftedOnSpawn();
+			// Settle rollback debt before dropping old cabin flags. Docked crew share their planet's pause.
+			if (ClusterManager.Instance != null)
+			{
+				foreach (var entry in entries)
+				{
+					var wc = ClusterManager.Instance.GetWorld(entry.WorldId);
+					if (wc == null || (wc.IsModuleInterior && wc.ParentWorldId != wc.id && wc.ParentWorldId != ClusterManager.INVALID_WORLD_IDX))
+						Model.Forget(entry.WorldId);
+				}
+				WorldTimelineService.RebuildFastLookupFromModel(Model, IsEnabled);
+			}
 
 			// Re-apply stateless ConduitTemperatureManager freeze for any worlds loaded in paused state.
 			WorldTimelineService.SyncNativeConduitFreezeState();
@@ -305,13 +316,25 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
+		private WorldTimelineSnapshot Snapshot(double now)
+		{
+			var snap = Model.BuildSnapshot(IsEnabled, now, WorldTimelineService.AutoGlobalPauseFromAllWorlds);
+			foreach (var cabin in WorldTimelineService.CollectFlyingInteriors())
+			{
+				var owner = FlyingInteriorRules.OwnerOf(cabin);
+				if (!string.IsNullOrEmpty(owner))
+					snap.SecondaryOwners.Add(new KeyValuePair<int, string>(cabin.WorldId, owner));
+			}
+			return snap;
+		}
+
 		public void BroadcastNow()
 		{
 			if (!MultiplayerSession.IsHostInSession)
 				return;
 			EnsureDiscoveredWorldsTracked();
 			double now = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
-			var snap = Model.BuildSnapshot(IsEnabled, now, WorldTimelineService.AutoGlobalPauseFromAllWorlds);
+			var snap = Snapshot(now);
 			PacketSender.SendToAllClients(new WorldTimelineStatePacket { Snapshot = snap });
 		}
 
@@ -328,6 +351,7 @@ namespace ONI_Together.SharedUniverse
 			if (state.IsEnabled && PlayerIdentityService.TryGetPlayerKey(connectionId, out string playerKey) && !string.IsNullOrEmpty(playerKey))
 			{
 				var owned = WorldTimelineService.GetOwnedWorldIds(playerKey);
+				owned.AddRange(FlyingInteriorRules.ResumeWith(playerKey, WorldTimelineService.CollectFlyingInteriors()));
 				var stillFrozen = state.Model.MarkPlayerReconnected(owned);
 				if (stillFrozen.Count > 0)
 				{
@@ -343,7 +367,7 @@ namespace ONI_Together.SharedUniverse
 			}
 
 			double now = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
-			var snap = state.Model.BuildSnapshot(state.IsEnabled, now, WorldTimelineService.AutoGlobalPauseFromAllWorlds);
+			var snap = state.Snapshot(now);
 			PacketSender.SendToPlayer(connectionId, new WorldTimelineStatePacket { Snapshot = snap });
 		}
 

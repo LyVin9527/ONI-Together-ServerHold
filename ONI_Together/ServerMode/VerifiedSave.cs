@@ -18,12 +18,20 @@ namespace ONI_Together.ServerMode
         internal const string TempSuffix = ".tmp";
         internal const string BackupSuffix = ".bak";
 
+        internal static bool Ready => Game.Instance != null && Game.Instance.CanSave()
+            && TemplateLoader.activeStamps.Count == 0;
+
         /// <summary>
         /// Saves the colony to <paramref name="finalPath"/>. The active save path is not touched. With
         /// <paramref name="keepBackup"/> the replaced file stays next to it as "name.sav.bak".
         /// </summary>
         public static bool Write(string finalPath, bool keepBackup, out string error)
         {
+            if (!Ready)
+            {
+                error = "世界正在创建或销毁，请稍后再保存。";
+                return false;
+            }
             string temp = finalPath + TempSuffix;
             try
             {
@@ -59,6 +67,8 @@ namespace ONI_Together.ServerMode
         /// <summary>Puts a finished file in the target's place in one step; the target is never missing or half written.</summary>
         internal static void MoveIntoPlace(string source, string target, bool keepBackup)
         {
+            using (var stream = new FileStream(source, FileMode.Open, FileAccess.Write, FileShare.Read))
+                stream.Flush(true);
             string? backup = keepBackup ? target + BackupSuffix : null;
             for (int attempt = 0; ; attempt++)
             {
@@ -86,19 +96,26 @@ namespace ONI_Together.ServerMode
 
             // Some file systems have no atomic replace: move the old file aside, and back when the second rename fails.
             string aside = target + BackupSuffix;
-            TryDelete(aside);
-            File.Move(target, aside);
+            string previous = aside + "." + Guid.NewGuid().ToString("N");
+            bool hadBackup = File.Exists(aside);
+            if (hadBackup) File.Move(aside, previous);
             try
             {
-                File.Move(source, target);
+                File.Move(target, aside);
+                try { File.Move(source, target); }
+                catch
+                {
+                    File.Move(aside, target);
+                    throw;
+                }
             }
             catch
             {
-                File.Move(aside, target);
+                if (hadBackup && !File.Exists(aside)) File.Move(previous, aside);
                 throw;
             }
-            if (!keepBackup)
-                TryDelete(aside);
+            if (!keepBackup) TryDelete(aside);
+            if (hadBackup) TryDelete(previous);
         }
 
         /// <summary>The crash reporter and the colony preview picture (rendered a frame later) follow the final file.</summary>

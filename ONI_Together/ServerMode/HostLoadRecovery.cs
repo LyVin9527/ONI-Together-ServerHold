@@ -121,11 +121,42 @@ namespace ONI_Together.ServerMode
         }
 
         /// <summary>SaveLoader.OnSpawn finished with a world: the active path is put right and a recovery is wrapped up.</summary>
-        internal static void OnLoaded()
+        internal static void OnLoaded(string? requested, bool willHost)
         {
             string? active = SaveLoader.GetActiveSaveFilePath();
-            string? wanted = SaveLoadRecoveryRules.ActivePathAfterLoad(ExpectedActivePath, active);
+            string? expected = ExpectedActivePath;
             ExpectedActivePath = null;
+            DedicatedBackupScheduler.NeedsInitialSave = false;
+            if (SaveHelper.IsLoadingMultiplayerSave || string.IsNullOrEmpty(requested))
+            {
+                Reset();
+                return;
+            }
+            var gi = SaveLoader.Instance.GameInfo;
+            var location = Resolve(expected ?? requested!, gi);
+            if (willHost || DedicatedServerConfig.IsDedicatedProcess || location.FromSubFolder || expected != null)
+                expected = location.MainSavePath;
+            if (location.IsBackup)
+                DebugConsole.LogWarning($"[SavePath] Loaded backup directly; saves will update '{location.MainSavePath}'.");
+            if (location.FromSubFolder && File.Exists(location.MainSavePath))
+            {
+                try
+                {
+                    string stamp = System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture);
+                    File.Copy(location.MainSavePath, location.MainSavePath + ".before-restore-" + stamp);
+                }
+                catch (Exception ex)
+                {
+                    DebugConsole.LogWarning($"[SavePath] Cannot retain pre-restore copy: {ex.Message}");
+                }
+            }
+            string? wanted = SaveLoadRecoveryRules.ActivePathAfterLoad(expected, active);
+            if (DedicatedServerConfig.IsDedicatedProcess && !string.IsNullOrWhiteSpace(wanted))
+            {
+                wanted = DedicatedServerConfig.PinSavePath(wanted!);
+                DedicatedBackupScheduler.NeedsInitialSave = !string.Equals(Path.GetFullPath(requested!), wanted, StringComparison.OrdinalIgnoreCase);
+            }
+            DebugConsole.Log($"[SavePath] requested={requested} isAutoSave={gi.isAutoSave} game={active} active={wanted}");
             if (wanted != active)
             {
                 DebugConsole.Log($"[LoadRecovery] Active save path set back from '{active}' to '{wanted}'.");
@@ -176,13 +207,11 @@ namespace ONI_Together.ServerMode
                 }
                 _failed.Add(Path.GetFullPath(failedPath));
 
-                string folder = Path.GetDirectoryName(Path.GetFullPath(colonyPath)) ?? string.Empty;
-                string folderName = Path.GetFileName(folder);
-                bool inSubFolder = string.Equals(folderName, Shared.Perf.HostSavePolicy.KleiAutoSaveFolder, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(folderName, QuickCheckpointRules.SubFolderName, StringComparison.OrdinalIgnoreCase);
-                if (inSubFolder)
-                    folder = Path.GetDirectoryName(folder) ?? folder;
-                _colonyPath = inSubFolder ? MainPathOf(folder, colonyPath) : Path.GetFullPath(colonyPath);
+                var gi = Header(colonyPath);
+                var location = Resolve(colonyPath, gi);
+                string folder = location.ColonyDir;
+                _colonyPath = location.MainSavePath;
+                if (gi.colonyGuid == Guid.Empty) gi = Header(_colonyPath + VerifiedSave.BackupSuffix);
 
                 // A colony folder is named after its save; elsewhere (one folder for many colonies) only the colony id counts.
                 bool ownFolder = string.Equals(Path.GetFileName(folder), Path.GetFileNameWithoutExtension(_colonyPath), StringComparison.OrdinalIgnoreCase);
@@ -190,7 +219,7 @@ namespace ONI_Together.ServerMode
                 if (colonyId.Length == 0)
                     colonyId = ReadColonyId(_colonyPath + VerifiedSave.BackupSuffix);
 
-                foreach (var candidate in SaveLoadRecoveryRules.OrderCandidates(ListCandidates(folder, _colonyPath), colonyId, ownFolder, _failed))
+                foreach (var candidate in SaveLoadRecoveryRules.OrderCandidates(ListCandidates(folder, _colonyPath, gi), colonyId, ownFolder, _failed))
                 {
                     if (SaveFileVerifier.VerifySaveFile(candidate.Path, out string damage))
                         return candidate.Path;
@@ -204,13 +233,16 @@ namespace ONI_Together.ServerMode
             return null;
         }
 
-        private static List<SaveCandidate> ListCandidates(string folder, string colonyPath)
+        private static List<SaveCandidate> ListCandidates(string folder, string colonyPath, SaveGame.GameInfo gi)
         {
             var result = new List<SaveCandidate>();
             Add(result, colonyPath + VerifiedSave.BackupSuffix);
             AddFolder(result, folder);
             AddFolder(result, Path.Combine(folder, Shared.Perf.HostSavePolicy.KleiAutoSaveFolder));
-            AddFolder(result, Path.Combine(folder, QuickCheckpointRules.SubFolderName));
+            string primary = Path.Combine(folder, QuickCheckpointRules.SubFolderName);
+            AddFolder(result, primary);
+            foreach (var file in LegacyCheckpoints(primary, gi))
+                if (!File.Exists(Path.Combine(primary, Path.GetFileName(file)))) Add(result, file);
             return result;
         }
 
@@ -251,20 +283,59 @@ namespace ONI_Together.ServerMode
             }
         }
 
-        /// <summary>The colony's own path for an autosave or checkpoint: its header names the file, else the folder does.</summary>
-        private static string MainPathOf(string colonyFolder, string subFolderSave)
+        private static SaveGame.GameInfo Header(string path)
         {
-            string name = string.Empty;
-            try
+            try { return File.Exists(path) ? SaveGame.GetFileInfo(path)?.second ?? default : default; }
+            catch { return default; }
+        }
+
+        private static string[] SaveRoots() => new[]
+        {
+            DedicatedServerConfig.GetSaveFilesDirectory(),
+            Path.Combine(DedicatedServerConfig.GetRunHomeDirectory(), "save_files")
+        };
+
+        internal static ColonySaveLocation Resolve(string path, SaveGame.GameInfo gi) =>
+            ColonySavePathRules.Resolve(Path.GetFullPath(path), gi.originalSaveName, gi.baseName, SaveRoots());
+
+        // Never infer identity from a folder name. Legacy files are read sources only.
+        internal static IEnumerable<string> LegacyCheckpoints(string primary, SaveGame.GameInfo gi)
+        {
+            if (gi.colonyGuid == Guid.Empty) yield break;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primary };
+            var dirs = new List<string> { primary };
+            string? folder = Path.GetDirectoryName(primary);
+            if (!string.IsNullOrEmpty(folder))
+                dirs.Add(Path.Combine(folder!, Shared.Perf.HostSavePolicy.KleiAutoSaveFolder, QuickCheckpointRules.SubFolderName));
+            foreach (string root in SaveRoots())
             {
-                var info = SaveGame.GetFileInfo(subFolderSave);
-                if (info != null)
-                    name = Path.GetFileNameWithoutExtension((info.second.originalSaveName ?? string.Empty).Replace('\\', '/'));
+                if (string.IsNullOrWhiteSpace(root)) continue;
+                dirs.Add(Path.Combine(root, Shared.Perf.HostSavePolicy.KleiAutoSaveFolder, QuickCheckpointRules.SubFolderName));
+                string name = Path.GetFileName(gi.baseName ?? "");
+                if (name.Length > 0 && name != "." && name != "..")
+                {
+                    dirs.Add(Path.Combine(root, name, QuickCheckpointRules.SubFolderName));
+                    dirs.Add(Path.Combine(root, name, Shared.Perf.HostSavePolicy.KleiAutoSaveFolder, QuickCheckpointRules.SubFolderName));
+                }
             }
-            catch { }
-            if (string.IsNullOrEmpty(name))
-                name = Path.GetFileName(colonyFolder);
-            return Path.Combine(colonyFolder, name + ".sav");
+            foreach (string start in dirs)
+            {
+                string dir = start;
+                for (int nesting = 0; nesting < 32 && Directory.Exists(dir); nesting++, dir = Path.Combine(dir, QuickCheckpointRules.SubFolderName))
+                {
+                    if (!seen.Add(dir)) continue;
+                    string[] files;
+                    try { files = Directory.GetFiles(dir, "cp_*.sav"); }
+                    catch (Exception ex)
+                    {
+                        DebugConsole.LogWarning($"[QuickSL] Cannot read legacy directory '{dir}': {ex.Message}");
+                        break;
+                    }
+                    foreach (string file in files)
+                        if (file.EndsWith(".sav", StringComparison.OrdinalIgnoreCase) && Header(file).colonyGuid == gi.colonyGuid)
+                            yield return file;
+                }
+            }
         }
 
         private static string KeepDamagedCopy(string path)

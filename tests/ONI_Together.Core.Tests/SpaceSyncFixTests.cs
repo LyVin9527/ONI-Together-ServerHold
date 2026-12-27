@@ -11,6 +11,8 @@ internal static class SpaceSyncFixTests
         ("fresh dig event accepted and blocks older cell updates", FreshDigEventAcceptedAndBlocksStale),
         ("legacy zero-frame dig event stays accepted", LegacyZeroFrameDigAccepted),
         ("flying rocket interior owner and manual pause follow departure planet", FlyingInteriorManualPauseRules),
+        ("frozen rocket interior holds traveler and craft simulation ticks", FrozenRocketInteriorHoldsSimulation),
+        ("rocket flight visual timestamps skip time spent frozen", FrozenRocketFlightTimestampsShiftOnResume),
     };
 
     private static void FogDeduperClearsOnlyRect()
@@ -89,6 +91,32 @@ internal static class SpaceSyncFixTests
             "pausing alice pauses her launched rockets and unclaimed->alice rocket, not bob's");
         var bobPaused = FlyingInteriorRules.PauseWith("guid:bob", flying);
         Assert(bobPaused.Count == 1 && bobPaused[0] == 19, "pausing bob pauses only bob's rocket");
+    }
+
+    private static void FrozenRocketInteriorHoldsSimulation()
+    {
+        Assert(!FlyingInteriorRules.ShouldRunRocketSimulation(interiorWorldPaused: true),
+            "traveler, 1 s craft, and 4 s arrival ticks must stop with a frozen interior");
+        Assert(FlyingInteriorRules.ShouldRunRocketSimulation(interiorWorldPaused: false),
+            "rocket simulation must resume when its interior unfreezes");
+    }
+
+    private static void FrozenRocketFlightTimestampsShiftOnResume()
+    {
+        AssertNear(94.25f, FlyingInteriorRules.ShiftFlightTimestamp(34.25f, 60.0),
+            "flight shader stamp must move by the local frozen duration");
+        AssertNear(60f, FlyingInteriorRules.ShiftFlightTimestamp(0f, 60.0),
+            "a zero scene-time stamp still skips the frozen interval");
+        AssertNear(34.25f, FlyingInteriorRules.ShiftFlightTimestamp(34.25f, 0.0),
+            "zero pause duration does not change a stamp");
+        AssertNear(34.25f, FlyingInteriorRules.ShiftFlightTimestamp(34.25f, double.NaN),
+            "invalid pause duration is ignored");
+    }
+
+    private static void AssertNear(float expected, float actual, string msg)
+    {
+        if (System.Math.Abs(expected - actual) > 0.001f)
+            throw new System.Exception($"{msg}; expected {expected}, got {actual}");
     }
 
     private static void Assert(bool cond, string msg)

@@ -102,7 +102,7 @@ namespace ONI_Together.SharedUniverse
 			if (worldId < 0)
 				return -1;
 			var world = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
-			if (world != null && world.IsModuleInterior && world.ParentWorldId >= 0 && world.ParentWorldId != worldId)
+			if (world != null && world.IsModuleInterior && world.ParentWorldId >= 0 && world.ParentWorldId != ClusterManager.INVALID_WORLD_IDX && world.ParentWorldId != worldId)
 				return world.ParentWorldId;
 			return worldId;
 		}

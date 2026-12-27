@@ -5,6 +5,7 @@ using ONI_Together.Networking.Components;
 using ONI_Together.Networking.OxySync.Components;
 using ONI_Together.Networking.Packets.World;
 using Shared.Profiling;
+using System.Reflection;
 using UnityEngine;
 
 namespace ONI_Together.Patches.World.SideScreen
@@ -615,6 +616,87 @@ namespace ONI_Together.Patches.World.SideScreen
 					return;
 
 				SideScreenSyncHelper.SendConfig(__instance.gameObject, "TinkerAllowed", ___userMenuAllowed ? 1f : 0f, BuildingConfigType.Boolean);
+			}
+		}
+
+		// BulkSettingsChange edits these values directly and bypasses the game callbacks above.
+		// Resolve its targets once during Harmony setup so an absent optional mod adds no runtime work.
+		private static MethodBase FindBulkSettingsChangeMethod(string methodName, System.Type resultType, params System.Type[] parameterTypes)
+		{
+			var toolType = AccessTools.TypeByName("PeterHan.BulkSettingsChange.BulkChangeTool");
+			if (toolType == null) return null;
+			var method = AccessTools.DeclaredMethod(toolType, methodName, parameterTypes);
+			if (method != null && method.IsStatic && method.ReturnType == resultType) return method;
+			DebugTools.DebugConsole.LogWarning($"[BulkSettingsChange] Skipping incompatible {methodName}.");
+			return null;
+		}
+
+		[HarmonyPatch]
+		public static class BulkSettingsChange_DoToggleCompost_Patch
+		{
+			private static readonly MethodBase Target = FindBulkSettingsChangeMethod("DoToggleCompost", typeof(void), new[] { typeof(Compostable) });
+
+			[HarmonyPrepare]
+			public static bool Prepare() => Target != null;
+
+			[HarmonyTargetMethod]
+			public static MethodBase TargetMethod() => Target;
+
+			public static bool Prefix(Compostable __0)
+			{
+				using var _ = Profiler.Scope();
+
+				if (BuildingConfigPacket.IsApplyingPacket || !MultiplayerSession.InActiveSession || !MultiplayerSession.IsClient)
+					return true;
+
+				if (__0 != null) __0.OnToggleCompost();
+				return false;
+			}
+		}
+
+		[HarmonyPatch]
+		public static class BulkSettingsChange_ToggleTinker_Patch
+		{
+			private static readonly MethodBase Target = FindBulkSettingsChangeMethod("ToggleTinker", typeof(bool), new[] { typeof(GameObject), typeof(bool) });
+
+			[HarmonyPrepare]
+			public static bool Prepare() => Target != null;
+
+			[HarmonyTargetMethod]
+			public static MethodBase TargetMethod() => Target;
+
+			public static bool Prefix(GameObject __0, bool __1, ref bool __result)
+			{
+				using var _ = Profiler.Scope();
+				if (BuildingConfigPacket.IsApplyingPacket || !MultiplayerSession.InActiveSession) return true;
+				__result = false;
+				if (__0 == null) return false;
+				if (__0.TryGetComponent<Tinkerable>(out var tinker))
+				{
+					if (tinker.userMenuAllowed != __1)
+					{
+						tinker.OnClickToggleTinker();
+						__result = true;
+					}
+					return false;
+				}
+				if (__0.TryGetComponent<FossilBits>(out var bits))
+				{
+					if (bits.MarkedForDig != __1)
+					{
+						bits.OnSidescreenButtonPressed();
+						__result = true;
+					}
+					return false;
+				}
+				// MajorFossilDigSite and MinorFossilDigSite both wire this getter to sm.MarkedForDig.
+				if (__0.TryGetComponent<ExcavateButton>(out var button) && button.isMarkedForDig != null
+					&& button.isMarkedForDig() != __1)
+				{
+					button.OnSidescreenButtonPressed();
+					__result = true;
+				}
+				return false;
 			}
 		}
 

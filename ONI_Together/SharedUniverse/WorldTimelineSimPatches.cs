@@ -45,6 +45,13 @@ namespace ONI_Together.SharedUniverse
 				for (int i = activeRegions.Count - 1; i >= 0; i--)
 				{
 					var region = activeRegions[i].region;
+					// The rectangle remains authoritative even while the world's grid is being replaced.
+					if (LiveWorldSwapGuard.IsSwapping && LiveWorldSwapGuard.SwappingRect.IntersectsRegion(
+						region.first.x, region.first.y, region.second.x, region.second.y))
+					{
+						activeRegions.RemoveAt(i);
+						continue;
+					}
 					int sampleCell = Grid.XYToCell(region.first.x, region.first.y);
 					if (!Grid.IsValidCell(sampleCell) || Grid.WorldIdx[sampleCell] == ClusterManager.INVALID_WORLD_IDX)
 						sampleCell = Grid.XYToCell((region.first.x + region.second.x) / 2, (region.first.y + region.second.y) / 2);
@@ -1600,8 +1607,37 @@ namespace ONI_Together.SharedUniverse
 		[HarmonyPatch(typeof(ClusterTraveler), nameof(ClusterTraveler.Sim200ms))]
 		internal static class ClusterTraveler_Sim200ms_Patch
 		{
-			private static bool Prefix(ClusterTraveler __instance) =>
-				!WorldTimelineService.HasAnyPausedWorld || !WorldTimelineService.IsComponentPaused(__instance);
+			private static bool Prefix(ClusterTraveler __instance)
+			{
+				if (__instance == null) return false;
+				if (!WorldTimelineService.HasAnyPausedWorld)
+					return true;
+				if (WorldTimelineService.IsComponentPaused(__instance))
+					return false;
+				return !__instance.TryGetComponent<Clustercraft>(out var craft)
+					|| WorldTimelineService.ShouldRunRocketSimulation(craft);
+			}
+		}
+
+		[HarmonyPatch(typeof(Clustercraft), nameof(Clustercraft.Sim1000ms))]
+		internal static class Clustercraft_Sim1000ms_Patch
+		{
+			private static bool Prefix(Clustercraft __instance) =>
+				WorldTimelineService.ShouldRunRocketSimulation(__instance);
+		}
+
+		[HarmonyPatch(typeof(Clustercraft), nameof(Clustercraft.Sim4000ms))]
+		internal static class Clustercraft_Sim4000ms_Patch
+		{
+			private static bool Prefix(Clustercraft __instance) =>
+				WorldTimelineService.ShouldRunRocketSimulation(__instance);
+		}
+
+		[HarmonyPatch(typeof(Clustercraft), "OnClusterDestinationReached")]
+		internal static class Clustercraft_OnClusterDestinationReached_Patch
+		{
+			private static bool Prefix(Clustercraft __instance) =>
+				WorldTimelineService.ShouldRunRocketSimulation(__instance);
 		}
 
 		[HarmonyPatch(typeof(Clustercraft), nameof(Clustercraft.CanLandAtAsteroid))]

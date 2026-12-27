@@ -24,6 +24,8 @@ namespace ONI_Together.Rockets
 		private static float _sendAt;
 		private static readonly List<CraftState> LastHost = new List<CraftState>();
 		private static bool _haveRoster;
+		// A zero-module delta can precede removal. Only a full roster retires a known identity.
+		private static readonly HashSet<int> KnownCrafts = new HashSet<int>();
 		private static float _recheckAt = -1f;
 
 		internal static int StatesSent, RostersSent, StatesReceived, NameFixes;
@@ -37,6 +39,7 @@ namespace ONI_Together.Rockets
 			Dirty.Clear();
 			LastHost.Clear();
 			_haveRoster = false;
+			KnownCrafts.Clear();
 			_recheckAt = -1f;
 		}
 
@@ -87,7 +90,33 @@ namespace ONI_Together.Rockets
 			StatesSent++;
 		}
 
+		internal static void BroadcastRoster()
+		{
+			PacketSender.SendToAllClients(new RocketCraftStatePacket { Roster = true, Crafts = Snapshot() });
+			RostersSent++;
+		}
+
 		// --- client ---
+
+		private static void RemoveDeparted(List<CraftState> current)
+		{
+			if (!_haveRoster || ClusterManager.Instance == null || current.Count >= CraftState.MaxCrafts) return;
+			var previous = KnownCrafts;
+			var present = new HashSet<int>(current.Select(c => c.NetId));
+			if (present.Contains(0) || present.Count != current.Count) return;
+			foreach (var id in previous)
+				if (!present.Contains(id)) RocketFlightSync.ForgetFlight(id);
+			foreach (var craft in global::Components.Clustercrafts.Items.ToArray())
+			{
+				if (craft == null) continue;
+				int id = RocketAssemblySync.NetIdOf(craft.gameObject);
+				if (!CraftRoster.ExtraToDelete(id, (byte)craft.Status, previous.Contains(id), present.Contains(id), current.Count)
+					|| !StackReady(craft.ModuleInterface)) continue;
+				RocketAssemblySync.HostDirected++;
+				try { craft.DestroyCraftAndModules(); }
+				finally { RocketAssemblySync.HostDirected--; }
+			}
+		}
 
 		internal static void OnStates(RocketCraftStatePacket packet)
 		{
@@ -97,11 +126,14 @@ namespace ONI_Together.Rockets
 			StatesReceived++;
 			if (packet.Roster)
 			{
+				RemoveDeparted(packet.Crafts);
+				KnownCrafts.Clear();
 				LastHost.Clear();
 				_haveRoster = true;
 			}
 			foreach (var state in packet.Crafts)
 			{
+				if (state.NetId != 0) KnownCrafts.Add(state.NetId);
 				int index = LastHost.FindIndex(h => h.NetId == state.NetId);
 				if (index >= 0)
 					LastHost[index] = state;
@@ -209,13 +241,25 @@ namespace ONI_Together.Rockets
 			foreach (var reference in modules)
 			{
 				var module = reference != null ? reference.Get() : null;
-				if (module != null && Grid.PosToCell(module) == state.Cell && module.PrefabID().Name == state.Prefab)
+				if (module != null && Grid.PosToCell(module) == state.Cell && module.PrefabID().Name == state.Prefab
+					&& RocketAssemblySync.NetIdOf(module.gameObject) == state.NetId)
 					return module.gameObject;
 			}
 			return null;
 		}
 
 		// --- both ---
+
+		// U60 CurrentPad and GetPassengerModule dereference every module without checking whether
+		// deconstruction has just destroyed one. Defer flight state until the stack has settled.
+		internal static bool StackReady(CraftModuleInterface modules)
+		{
+			var stack = modules != null ? modules.ClusterModules : null;
+			if (stack == null || stack.Count == 0) return false;
+			for (int i = 0; i < stack.Count; i++)
+				if (stack[i] == null || stack[i].Get() == null) return false;
+			return modules.bottomModule == null || modules.bottomModule.Get() != null;
+		}
 
 		internal static List<CraftState> Snapshot()
 		{
@@ -238,9 +282,10 @@ namespace ONI_Together.Rockets
 				R = craft.Location.R,
 			};
 			var modules = craft.ModuleInterface;
-			if (modules != null)
+			bool ready = StackReady(modules);
+			if (modules != null && modules.ClusterModules != null)
 			{
-				var pad = modules.CurrentPad;
+				var pad = ready ? modules.CurrentPad : null;
 				state.PadNetId = pad != null ? RocketAssemblySync.NetIdOf(pad.gameObject) : 0;
 				foreach (var reference in modules.ClusterModules)
 				{
@@ -260,7 +305,7 @@ namespace ONI_Together.Rockets
 			var world = craft.GetComponent<WorldContainer>();
 			if (world != null && world.IsModuleInterior && ClusterManager.Instance != null && ClusterManager.Instance.WorldContainers.Contains(world))
 			{
-				var passenger = modules != null ? modules.GetPassengerModule() : null;
+				var passenger = ready ? modules.GetPassengerModule() : null;
 				var door = passenger != null ? passenger.GetComponent<ClustercraftExteriorDoor>() : null;
 				state.HasInterior = true;
 				state.Interior = RocketInteriorSync.SpecOf(world, door != null ? door.interiorTemplateName : string.Empty);
@@ -323,6 +368,7 @@ namespace ONI_Together.Rockets
 			{
 				if (_wasActive)
 				{
+					RocketAssemblySync.ResetRemovals();
 					RocketCraftStateSync.Reset();
 					RocketInteriorSync.Reset();
 					RocketFlightSync.Reset();

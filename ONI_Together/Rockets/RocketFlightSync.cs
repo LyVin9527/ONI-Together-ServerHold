@@ -4,6 +4,7 @@ using ONI_Together.DebugTools;
 using ONI_Together.Networking;
 using ONI_Together.Networking.Components;
 using ONI_Together.Networking.Packets.Architecture;
+using ONI_Together.SharedUniverse;
 using Shared.Rockets;
 using UnityEngine;
 
@@ -70,6 +71,15 @@ namespace ONI_Together.Rockets
 			Motion.Clear();
 		}
 
+		internal static void ForgetFlight(int id)
+		{
+			LastHost.Remove(id);
+			MismatchSince.Remove(id);
+			Crafts.Remove(id);
+			PendingFull.Remove(id);
+			MissingRechecks.Remove(id);
+		}
+
 		/// <summary>The host's last state of a craft on this client (null on the host or before any).</summary>
 		internal static CraftFlightState HostStateOf(int netId) => LastHost.TryGetValue(netId, out var state) ? state : null;
 
@@ -89,8 +99,15 @@ namespace ONI_Together.Rockets
 		{
 			var states = new List<CraftFlightState>();
 			foreach (var craft in global::Components.Clustercrafts.Items)
-				if (craft != null && RocketAssemblySync.EnsureNetId(craft.gameObject) != 0)
-					states.Add(StateOf(craft));
+			{
+				if (craft == null || !RocketCraftStateSync.StackReady(craft.ModuleInterface) || RocketAssemblySync.EnsureNetId(craft.gameObject) == 0)
+					continue;
+				var state = StateOf(craft);
+				// A stalled craft has no further deltas, so the join roster itself must stop interpolation.
+				if (state.Status == CraftStatusCode.InFlight && Stalled(state.NetId, state, Time.unscaledTime))
+					state.Speed = 0f;
+				states.Add(state);
+			}
 			PacketSender.SendToPlayer(connectionId, new RocketFlightStatePacket { Roster = true, Crafts = states });
 			RostersSent++;
 		}
@@ -105,12 +122,12 @@ namespace ONI_Together.Rockets
 			var alive = new HashSet<int>();
 			foreach (var craft in global::Components.Clustercrafts.Items)
 			{
-				if (craft == null || craft.ModuleInterface == null)
-					continue;
+				if (craft == null) continue;
 				int netId = RocketAssemblySync.EnsureNetId(craft.gameObject);
 				if (netId == 0)
 					continue;
 				alive.Add(netId);
+				if (!RocketCraftStateSync.StackReady(craft.ModuleInterface)) continue;
 				var state = StateOf(craft);
 				LastSent.TryGetValue(netId, out var last);
 				if (state.Status == CraftStatusCode.InFlight && Stalled(netId, state, now))
@@ -130,13 +147,16 @@ namespace ONI_Together.Rockets
 				SentAt[netId] = now;
 			}
 			Urgent.Clear();
-			if (LastSent.Count > alive.Count)
+			if (LastSent.Keys.Any(id => !alive.Contains(id)))
+			{
 				foreach (int gone in LastSent.Keys.Where(k => !alive.Contains(k)).ToList())
 				{
 					LastSent.Remove(gone);
 					SentAt.Remove(gone);
 					Motion.Remove(gone);
 				}
+				RocketCraftStateSync.BroadcastRoster();
+			}
 			if (batch == null)
 				return;
 			PacketSender.SendToAllClients(new RocketFlightStatePacket { Crafts = batch });
@@ -177,7 +197,7 @@ namespace ONI_Together.Rockets
 			float speed = 0f;
 			try { speed = craft.Speed; }
 			catch (System.Exception) { }
-			state.Speed = float.IsNaN(speed) || float.IsInfinity(speed) ? 0f : speed;
+			state.Speed = float.IsNaN(speed) || float.IsInfinity(speed) || WorldTimelineService.IsRocketInteriorPaused(craft) ? 0f : speed;
 			if (selector != null)
 			{
 				var destination = selector.GetDestination();
@@ -273,7 +293,7 @@ namespace ONI_Together.Rockets
 		private static void Apply(CraftFlightState state, bool full)
 		{
 			var craft = FindCraft(state.NetId);
-			if (craft == null || craft.ModuleInterface == null)
+			if (craft == null || !RocketCraftStateSync.StackReady(craft.ModuleInterface))
 			{
 				if (full)
 				{
@@ -478,6 +498,7 @@ namespace ONI_Together.Rockets
 					}
 					if (action == FlightAction.ForceInFlight)
 					{
+						craft.ModuleInterface.SortModuleListByPosition();
 						launchable.smi.GoTo(launchable.smi.sm.not_grounded.space);
 						ForcedInFlight++;
 					}
@@ -547,6 +568,7 @@ namespace ONI_Together.Rockets
 				Conflict(state, $"on another pad, host's pad {state.PadNetId}@{state.PadCell} holds another craft here");
 				return FlightAction.Conflict;
 			}
+			craft.ModuleInterface.SortModuleListByPosition();
 			LaunchableRocketCluster.States.UpdateLogicPorts(launchable.smi, remove: true);
 			craft.SetCraftStatus(Clustercraft.CraftStatus.InFlight);
 			launchable.smi.GoTo(launchable.smi.sm.not_grounded.space);
@@ -626,7 +648,7 @@ namespace ONI_Together.Rockets
 						continue;
 					var craft = FindCraft(state.NetId);
 					var traveler = craft != null ? craft.GetComponent<ClusterTraveler>() : null;
-					if (traveler != null && craft.Status == Clustercraft.CraftStatus.InFlight)
+					if (traveler != null && craft.Status == Clustercraft.CraftStatus.InFlight && !WorldTimelineService.IsRocketInteriorPaused(craft))
 						traveler.m_movePotential = FlightPlanner.Advance(traveler.m_movePotential, state.Speed, dt);
 				}
 			}

@@ -132,7 +132,9 @@ namespace ONI_Together.Networking.Components
 				bool isSwapSpawn = ONI_Together.SharedUniverse.LiveWorldSwapGuard.IsSpawningSwapObject(gameObject);
 				bool isLoadPhase = oldNetId != 0 && (Game.Instance == null || !Game.Instance.isSpawned || isSwapSpawn);
 				bool claimedSlotDirectly = false;
-				if (isLoadPhase && NetworkIdentityRegistry.TryGetOtherLiveHolder(NetId, this, out var holder) && GetComponent<Building>() != null)
+				if (isLoadPhase && NetworkIdentityRegistry.TryGetOtherLiveHolder(NetId, this, out var holder)
+					&& GetComponent<Building>() != null && GetComponent<RocketModuleCluster>() == null
+					&& holder.GetComponent<RocketModuleCluster>() == null)
 				{
 					int ownId = NetIdHelper.GetDeterministicBuildingId(gameObject);
 					if (ownId == NetId)

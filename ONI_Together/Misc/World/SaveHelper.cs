@@ -513,7 +513,7 @@ public static class SaveHelper
 	{
 		get
 		{
-			var activePath = SaveLoader.GetActiveSaveFilePath();
+			var activePath = ONI_Together.ServerMode.DedicatedServerConfig.GetActiveSavePath();
 			return Path.GetFileNameWithoutExtension(activePath);
 		}
 	}
@@ -522,7 +522,7 @@ public static class SaveHelper
 	{
 		using var _ = Profiler.Scope();
 
-		var path = SaveLoader.GetActiveSaveFilePath();
+		var path = ONI_Together.ServerMode.DedicatedServerConfig.GetActiveSavePath();
 		// Saves current state to that file. A failed write must neither cost the colony's save nor go out to everyone.
 		if (!ONI_Together.ServerMode.VerifiedSave.Write(path, keepBackup: true, out string error))
 			throw new IOException(error);
@@ -537,6 +537,7 @@ public static class SaveHelper
 	{
 		using var _ = Profiler.Scope();
 
+		if (!ONI_Together.ServerMode.VerifiedSave.Ready) throw new IOException("World not ready for join snapshot.");
 		string tempPath = Path.Combine(Path.GetTempPath(), $"oni_isolated_snap_{Guid.NewGuid():N}.sav");
 		try
 		{
@@ -578,6 +579,7 @@ public static class SaveHelper
 
 		try
 		{
+			if (!ONI_Together.ServerMode.VerifiedSave.Ready) throw new IOException("World not ready for join snapshot.");
 			if (ONI_Together.ServerMode.MoonoDedicatedBridge.SupportsMemorySnapshot)
 			{
 				byte[] header = null;
@@ -661,7 +663,7 @@ public static class SaveHelper
 			return;
 		}
 
-		var path = SaveLoader.GetActiveSaveFilePath();
+		var path = ONI_Together.ServerMode.DedicatedServerConfig.GetActiveSavePath();
 		SaveLoader.Instance.Save(path); // Saves current state to that file
 	}
 

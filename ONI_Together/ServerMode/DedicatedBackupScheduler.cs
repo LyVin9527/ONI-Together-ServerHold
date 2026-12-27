@@ -25,6 +25,7 @@ namespace ONI_Together.ServerMode
         private static double _lastSavedGameTime = -1.0;
         private static double _lastBackedUpGameTime = -1.0;
         private static bool _initialized;
+        internal static bool NeedsInitialSave;
 
         public static void ResetForNewWorld()
         {
@@ -44,7 +45,7 @@ namespace ONI_Together.ServerMode
             if (SaveLoader.Instance == null || GameClock.Instance == null)
                 return;
             // The timers stay due and run on the first frame a whole colony can be saved again.
-            if (!Shared.Perf.HostSavePolicy.MaySaveNow(QuickCheckpointService.IsReloading, GameServerHardSync.IsHardSyncInProgress,
+            if (!VerifiedSave.Ready || !Shared.Perf.HostSavePolicy.MaySaveNow(QuickCheckpointService.IsReloading, GameServerHardSync.IsHardSyncInProgress,
                 SaveFileRequestPacket.IsSnapshotInProgress, ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked))
                 return;
 
@@ -61,7 +62,7 @@ namespace ONI_Together.ServerMode
                 if (now - _lastAutoSaveAt >= intervalSec)
                 {
                     _lastAutoSaveAt = now;
-                    if (gameTime > _lastSavedGameTime + 0.5)
+                    if (NeedsInitialSave || gameTime > _lastSavedGameTime + 0.5)
                     {
                         if (SaveActiveColonyNow(out string saveMsg))
                             DebugConsole.Log($"[DedicatedBackup] Auto-save completed: {saveMsg}");
@@ -77,7 +78,7 @@ namespace ONI_Together.ServerMode
                 if (now - _lastAutoBackupAt >= intervalSec)
                 {
                     _lastAutoBackupAt = now;
-                    if (gameTime > _lastBackedUpGameTime + 0.5)
+                    if (NeedsInitialSave || gameTime > _lastBackedUpGameTime + 0.5)
                     {
                         if (CreateBackupNow(tag: null, out string backupMsg))
                             DebugConsole.Log($"[DedicatedBackup] Auto-backup completed: {backupMsg}");
@@ -97,7 +98,7 @@ namespace ONI_Together.ServerMode
                 return false;
             }
 
-            string activePath = SaveLoader.GetActiveSaveFilePath();
+            string? activePath = DedicatedServerConfig.GetActiveSavePath();
             if (string.IsNullOrWhiteSpace(activePath))
             {
                 message = "当前活动存档路径为空。";
@@ -126,6 +127,7 @@ namespace ONI_Together.ServerMode
                     DedicatedCommandHandler.BroadcastSystemNotice($"[Server] 警告：{message}");
                     return false;
                 }
+                NeedsInitialSave = false;
                 double elapsedMs = (MonotonicClock.Seconds - t0) * 1000.0;
 
                 _lastAutoSaveAt = MonotonicClock.Seconds;
@@ -154,7 +156,7 @@ namespace ONI_Together.ServerMode
                 return false;
             }
 
-            string activePath = SaveLoader.GetActiveSaveFilePath();
+            string? activePath = DedicatedServerConfig.GetActiveSavePath();
             if (string.IsNullOrWhiteSpace(activePath))
             {
                 message = "当前活动存档路径为空。";
@@ -165,7 +167,7 @@ namespace ONI_Together.ServerMode
             {
                 // Flush the latest active save first if simulation has advanced since last save (or file missing).
                 double gameTime = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
-                if (!File.Exists(activePath) || gameTime > _lastSavedGameTime + 0.5)
+                if (NeedsInitialSave || !File.Exists(activePath) || gameTime > _lastSavedGameTime + 0.5)
                 {
                     if (!SaveActiveColonyNow(out string saveErr))
                     {

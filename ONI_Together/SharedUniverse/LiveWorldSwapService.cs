@@ -489,10 +489,26 @@ namespace ONI_Together.SharedUniverse
 			var crafts = global::Components.Clustercrafts?.Items;
 			if (crafts == null)
 				return false;
+			var world = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(rect.WorldId) : null;
+			var asteroid = world != null ? world.GetComponent<AsteroidGridEntity>() : null;
 			for (int i = 0; i < crafts.Count; i++)
 			{
 				var craft = crafts[i];
-				var modules = craft != null && craft.ModuleInterface != null ? craft.ModuleInterface.ClusterModules : null;
+				if (craft == null || craft.ModuleInterface == null)
+					continue;
+				if (craft.Status == Clustercraft.CraftStatus.InFlight && asteroid != null)
+				{
+					var route = craft.GetComponent<RocketClusterDestinationSelector>();
+					var pads = craft.ModuleInterface.preferredLaunchPad;
+					if ((route != null && route.PreviousDestination == asteroid.Location)
+						|| (pads != null && pads.Count == 1 && pads.ContainsKey(rect.WorldId)))
+					{
+						rocketName = craft.Name;
+						return true;
+					}
+					continue;
+				}
+				var modules = craft.ModuleInterface.ClusterModules;
 				if (modules == null)
 					continue;
 				for (int m = 0; m < modules.Count; m++)
@@ -503,7 +519,7 @@ namespace ONI_Together.SharedUniverse
 					var pos = module.transform.position;
 					if (!rect.ContainsPosition(pos.x, pos.y))
 						continue;
-					rocketName = craft!.Name;
+					rocketName = craft.Name;
 					return true;
 				}
 			}
@@ -1068,6 +1084,7 @@ namespace ONI_Together.SharedUniverse
 				Phase5RebuildDerivedSystems(payload, world, isHost, restored);
 				crossRefs.Restore(worldId);
 				LiveWorldSwapCrossRefs.RepairWarpConduits(rect);
+				ONI_Together.Patches.World.SimCellOccupierPropertyBarrier.FlushPending();
 				FlushSimMessagesZeroDt(rect);
 			}
 			catch (Exception ex)
@@ -2120,7 +2137,7 @@ namespace ONI_Together.SharedUniverse
 				entry.TotalPausedSeconds = payload.TargetTotalPausedSeconds;
 				entry.PauseReason = WorldPauseReason.Player;
 				entry.PausedSinceGlobalTime = liveNow;
-				entry.PendingTimeShiftSeconds = Math.Max(0.0, payload.TimeDeltaT1MinusT0);
+				entry.PendingTimeShiftSeconds = payload.TimeDeltaT1MinusT0;
 				WorldTimelineService.RebuildFastLookupFromModel(timeline.Model, timeline.IsEnabled);
 			}
 
@@ -2395,7 +2412,7 @@ namespace ONI_Together.SharedUniverse
 			{
 				double shift = entry.PendingTimeShiftSeconds;
 				entry.PendingTimeShiftSeconds = 0.0;
-				if (shift > 0.01)
+				if (Math.Abs(shift) > 0.01)
 					WorldTimelineService.ApplyTimeShiftToWorld(worldId, shift, shiftScheduler: false, shiftPersisted: true, isRollback: true);
 				WorldTimelineService.ClearPreShiftedOnSpawn();
 				WorldClockService.ResetBaselines(worldId);

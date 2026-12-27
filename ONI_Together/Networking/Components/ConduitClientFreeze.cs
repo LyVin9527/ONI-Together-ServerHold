@@ -150,7 +150,9 @@ namespace ONI_Together.Networking.Components
 				if (contents.mass <= 0f)
 					contents = ConduitFlow.ConduitContents.Empty;
 				soa.initialContents[i] = contents;
-				if (anyPaused && WorldTimelineService.IsCellPaused(soa.cells[i]))
+				// A full steady loop can reuse its direction. An empty source cannot
+				// send the previous tick's ball again, even when the stop delta was lost.
+				if (ConduitFreezeRules.ClearFlowAtFrameStart(contents.mass, anyPaused && WorldTimelineService.IsCellPaused(soa.cells[i])))
 					soa.lastFlowInfo[i] = ConduitFlow.ConduitFlowInfo.DEFAULT;
 			}
 			double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;

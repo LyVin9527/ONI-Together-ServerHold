@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 
 namespace Shared.ServerMode
@@ -45,6 +46,16 @@ namespace Shared.ServerMode
         public const int DefaultMaxManual = 8;
         public const int DefaultMaxPreReload = 4;
         public const string SubFolderName = "oni_together_checkpoints";
+
+        /// <summary>The checkpoint folder beside the active colony save, or null when no save path is active.</summary>
+        public static string? GetDirectoryForActiveSave(string? activeSavePath)
+        {
+            if (string.IsNullOrWhiteSpace(activeSavePath))
+                return null;
+
+            string? directory = Path.GetDirectoryName(activeSavePath);
+            return string.IsNullOrWhiteSpace(directory) ? null : Path.Combine(directory, SubFolderName);
+        }
 
         public static string KindToken(QuickCheckpointKind kind) => kind switch
         {

@@ -120,19 +120,23 @@ internal static class AuditBatch2Tests
             new FlyingInterior(23, "b", "a"),    // and the other way
             new FlyingInterior(24, null, null),  // between planets nobody owns
             new FlyingInterior(25, "", ""),
+            new FlyingInterior(26, "b", null, "a"),
         };
-        // a leaves, b stays: 22 can land on b's running planet; 23 would wait above a's frozen one until its crew starves.
-        AssertEqual("20,21,23", Join(FlyingInteriorRules.FreezeWith("a", flying, key => key == "b")));
-        AssertEqual("20,21,22,23", Join(FlyingInteriorRules.FreezeWith("a", flying, _ => false)));
-        AssertEqual("22", Join(FlyingInteriorRules.FreezeWith("b", flying, key => key == "a")));
-        AssertEqual("", Join(FlyingInteriorRules.FreezeWith("", flying, _ => false)));
-        AssertEqual("", Join(FlyingInteriorRules.FreezeWith("a", null, _ => false)));
-
-        // 24 and 25: frozen with a planet that was given up since, or sent elsewhere; nobody in particular would wake them.
-        AssertEqual("20,21,22,23,24,25", Join(FlyingInteriorRules.ResumeWith("a", flying)));
-        AssertEqual("22,23,24,25", Join(FlyingInteriorRules.ResumeWith("b", flying)));
+        AssertEqual("20,21,22,26", Join(FlyingInteriorRules.FreezeWith("a", flying)));
+        AssertEqual("23", Join(FlyingInteriorRules.FreezeWith("b", flying)));
+        AssertEqual("", Join(FlyingInteriorRules.FreezeWith("", flying)));
+        AssertEqual("", Join(FlyingInteriorRules.FreezeWith("a", null)));
+        AssertEqual("20,21,22,26", Join(FlyingInteriorRules.ResumeWith("a", flying)));
+        AssertEqual("23", Join(FlyingInteriorRules.ResumeWith("b", flying)));
         AssertEqual("", Join(FlyingInteriorRules.ResumeWith(null, flying)));
-        AssertEqual("20,21,22,23", Join(flying.Where(f => f.HasOwner).Select(f => f.WorldId))); // a server start freezes these
+        AssertEqual("20,21,22,23,26", Join(flying.Where(f => f.HasOwner).Select(f => f.WorldId)));
+        AssertEqual(4, FlyingInteriorRules.Origin(new[] { 4, 0 }, 0));
+        AssertEqual(0, FlyingInteriorRules.Origin(Array.Empty<int>(), 0));
+        AssertEqual(-1, FlyingInteriorRules.Origin(null));
+        var model = new WorldTimelineModel();
+        model.GetOrCreate(16);
+        model.Forget(16);
+        AssertTrue(!model.TryGetEntry(16, out _));
     }
 
     private static void SessionEndSettlesPauses()

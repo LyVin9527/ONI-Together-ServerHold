@@ -48,12 +48,11 @@ namespace ONI_Together.Networking.Packets.World
 		/// </summary>
 		private static bool DeferDuringSwap(ulong requester, System.Action sendLater)
 		{
-			if (!LiveWorldSwapService.SavesBlocked)
-				return false;
+			if (!LiveWorldSwapService.SavesBlocked && VerifiedSave.Ready) return false;
 			var player = MultiplayerSession.GetPlayer(requester);
 			if (player != null && _waitingForSwap.Add(player))
 			{
-				DebugConsole.Log($"[SaveFileRequest] The save for {requester} waits for the end of a live world rollback.");
+				DebugConsole.Log($"[SaveFileRequest] Waiting for a complete world before saving for {requester}.");
 				CoroutineRunner.RunOne(SendAfterSwap(player, sendLater));
 			}
 			return true;
@@ -64,9 +63,15 @@ namespace ONI_Together.Networking.Packets.World
 			ulong requester = player.PlayerId;
 			while (LiveWorldSwapService.SavesBlocked && MultiplayerSession.IsHostInSession && _waitingForSwap.Contains(player))
 				yield return null;
+			double deadline = MonotonicClock.Seconds + 5;
+			while (!VerifiedSave.Ready && MonotonicClock.Seconds < deadline && _waitingForSwap.Contains(player))
+				yield return null;
 			if (_waitingForSwap.Remove(player) && MultiplayerSession.IsHostInSession
 				&& ReferenceEquals(MultiplayerSession.GetPlayer(requester), player))
-				send();
+			{
+				if (VerifiedSave.Ready || LiveWorldSwapService.SavesBlocked) send();
+				else DebugConsole.LogWarning($"[SaveFileRequest] No safe snapshot for {requester} within 5 seconds; retry required.");
+			}
 			else
 				DebugConsole.Log($"[SaveFileRequest] {requester} left before its save could be taken.");
 		}

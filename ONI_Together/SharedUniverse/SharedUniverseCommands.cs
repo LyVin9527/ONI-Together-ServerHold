@@ -200,12 +200,14 @@ namespace ONI_Together.SharedUniverse
 		{
 			if (SaveLoader.Instance == null)
 				return "no SaveLoader (not in a game)";
-			string path = a.Length > 1 ? string.Join(" ", a, 1, a.Length - 1) : SaveLoader.GetActiveSaveFilePath();
+			string path = a.Length > 1 ? string.Join(" ", a, 1, a.Length - 1) : ONI_Together.ServerMode.DedicatedServerConfig.GetActiveSavePath();
 			if (string.IsNullOrEmpty(path))
 				return "no active save file";
 			if (LiveWorldSwapService.SavesBlocked)
 				return "refused: a live world rollback is running or failed";
 			string saved = SaveLoader.Instance.Save(path, isAutoSave: false, updateSavePointer: true);
+			if (a.Length > 1 && string.Equals(saved, path, System.StringComparison.OrdinalIgnoreCase))
+				ONI_Together.ServerMode.DedicatedServerConfig.PinSavePath(saved);
 			return $"saved {(string.IsNullOrEmpty(saved) ? path : saved)} claims={HomeClaimService.BuildInfo().ClaimedCount}";
 		}
 	}

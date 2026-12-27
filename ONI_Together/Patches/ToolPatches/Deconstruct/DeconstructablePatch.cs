@@ -16,7 +16,8 @@ namespace ONI_Together.Patches.ToolPatches.Deconstruct
 
 			if (!MultiplayerSession.IsHost || !MultiplayerSession.InActiveSession)
 				return;
-			if (ONI_Together.Rockets.RocketAssemblySync.OwnsDestruction(__instance.gameObject))
+			if ((ONI_Together.Rockets.RocketSyncSwitch.On && __instance.GetComponent<RocketModuleCluster>() != null)
+				|| ONI_Together.Rockets.RocketAssemblySync.OwnsDestruction(__instance.gameObject))
 				return; // a rocket op removes this module; clients replay the op (the module above moves into this cell)
 
 			if (__instance.TryGetComponent<ONI_Together.Rockets.RocketSeatSyncer>(out var seat))

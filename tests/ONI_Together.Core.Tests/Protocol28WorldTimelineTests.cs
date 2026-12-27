@@ -859,14 +859,14 @@ internal static class Protocol28WorldTimelineTests
         return r;
     }
 
-    internal static SaveLoadRootRecord MakeEntityWithInlineStorage(string tag, float x, float y, int lockerId, int storedItemId)
+    internal static SaveLoadRootRecord MakeEntityWithInlineStorage(string tag, float x, float y, int lockerId, int storedItemId, string storedPrefab = "SandStone")
     {
         var r = MakeEntity(tag, x, y, lockerId);
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms, Encoding.UTF8);
         w.Write(new byte[10]); // 10-byte Storage+Workable KSerialization header
         w.Write(1);            // 1 inline item
-        SingleWorldSaveSplicer.WriteKleiString(w, "SandStone");
+        SingleWorldSaveSplicer.WriteKleiString(w, storedPrefab);
         w.Write(0f); w.Write(0f); w.Write(0f);
         w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f);
         w.Write(1f); w.Write(1f); w.Write(1f);

@@ -152,8 +152,8 @@ namespace Shared.Rockets
     public static class CraftMatcher
     {
         /// <summary>
-        /// The local craft that is the host's: same NetId first, else the one sharing the most modules (cell and prefab);
-        /// -1 when none shares anything. Crafts never share a module, so one common module identifies the craft.
+        /// Prefer a known craft or cabin. Flying stacks share the same invalid cell, so their coordinates
+        /// cannot establish identity; require a known module id instead.
         /// </summary>
         public static int FindLocal(CraftState host, IList<CraftState> locals)
         {
@@ -162,15 +162,27 @@ namespace Shared.Rockets
             for (int i = 0; i < locals.Count; i++)
                 if (locals[i] != null && host.NetId != 0 && locals[i].NetId == host.NetId)
                     return i;
+            if (host.HasInterior)
+                for (int i = 0; i < locals.Count; i++)
+                {
+                    var local = locals[i];
+                    if (local != null && local.HasInterior && host.Interior.SameArea(local.Interior.WorldId,
+                        local.Interior.OffsetX, local.Interior.OffsetY, local.Interior.Width, local.Interior.Height))
+                        return i;
+                }
             int best = -1, bestShared = 0;
             for (int i = 0; i < locals.Count; i++)
             {
-                if (locals[i] == null)
+                if (locals[i] == null || (host.HasInterior && locals[i].HasInterior))
                     continue;
                 int shared = 0;
                 foreach (var module in host.Modules)
-                    if (IndexOf(locals[i].Modules, module.Cell, module.Prefab) >= 0)
+                {
+                    bool inSpace = module.Cell < 0 || host.Status == CraftStatusCode.InFlight || locals[i].Status == CraftStatusCode.InFlight;
+                    if (inSpace ? module.NetId != 0 && IndexOfNetId(locals[i].Modules, module.NetId, module.Prefab, null) >= 0
+                        : IndexOf(locals[i].Modules, module.Cell, module.Prefab) >= 0)
                         shared++;
+                }
                 if (shared > bestShared)
                 {
                     best = i;
@@ -229,10 +241,10 @@ namespace Shared.Rockets
             return -1;
         }
 
-        private static int IndexOfNetId(List<CraftModuleState> modules, int netId, string prefab, bool[] used)
+        private static int IndexOfNetId(List<CraftModuleState> modules, int netId, string prefab, bool[]? used)
         {
             for (int i = 0; i < modules.Count; i++)
-                if (!used[i] && modules[i].NetId == netId && string.Equals(modules[i].Prefab, prefab, System.StringComparison.Ordinal))
+                if ((used == null || !used[i]) && modules[i].NetId == netId && string.Equals(modules[i].Prefab, prefab, System.StringComparison.Ordinal))
                     return i;
             return -1;
         }

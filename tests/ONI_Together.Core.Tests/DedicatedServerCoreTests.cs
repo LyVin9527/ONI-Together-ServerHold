@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Shared.ServerMode;
 using Shared.SharedUniverse;
 
@@ -16,6 +17,7 @@ internal static class DedicatedServerCoreTests
         ("Dedicated: JoinReplayBuffer FIFO order, overflow invalidation, expiry, world-transition, and coalesced clone", JoinReplayBufferBehavior),
         ("Dedicated: DedicatedCommandParser parses all 11 commands, enforces OP matrix, sanitizes tags, handles errors", CommandParserAndAuthorityMatrix),
         ("Dedicated: DedicatedServerConfigData defaults, clamping normalization, and admin key CRUD", ConfigDefaultsNormalizationAndAdmins),
+        ("Dedicated: checkpoint folder follows the requested active save after Klei path rewrite", CheckpointDirectoryFollowsActiveSave),
         ("Dedicated: PauseHold SnapshotCapture transient reason integrates cleanly with PauseHold", PauseHoldSnapshotCaptureReason),
     };
 
@@ -530,6 +532,53 @@ internal static class DedicatedServerCoreTests
         AssertTrue(bad.RemoveAdminKey("GUID:DEF"));
         AssertFalse(bad.IsAdminKey("guid:def"));
         AssertFalse(bad.RemoveAdminKey("guid:missing"));
+    }
+
+    private static void CheckpointDirectoryFollowsActiveSave()
+    {
+        string requested = Path.Combine("oni-dedicated", "panel-data", "saves", "colony-a", "save_files", "colony", "colony.sav");
+        string rewritten = Path.Combine("oni-dedicated", "server", "Documents", "Klei", "OxygenNotIncluded", "save_files", "colony", "colony.sav");
+
+        // U60 SaveLoader.Load rewrites an autosave-header path to its own SavePrefix. The dedicated load pins it to the
+        // selected path so future checkpoints remain in that save's directory, across reloads and process restarts.
+        string effective = SaveLoadRecoveryRules.ActivePathAfterLoad(requested, rewritten) ?? string.Empty;
+        AssertEqual(requested, effective);
+        AssertEqual(requested, DedicatedSavePathRules.ResolveActivePath(requested, rewritten, isDedicatedServer: true) ?? string.Empty);
+        AssertEqual(Path.Combine(Path.GetDirectoryName(requested)!, QuickCheckpointRules.SubFolderName),
+            QuickCheckpointRules.GetDirectoryForActiveSave(DedicatedSavePathRules.ResolveActivePath(requested, rewritten, isDedicatedServer: true)) ?? string.Empty);
+
+        // Dedicated resolution keeps the panel-selected colony pinned; listen servers keep Klei's active path.
+        AssertEqual(rewritten, DedicatedSavePathRules.ResolveActivePath(requested, rewritten, isDedicatedServer: false) ?? string.Empty);
+        AssertEqual(rewritten, DedicatedSavePathRules.ResolveActivePath(null, rewritten, isDedicatedServer: true) ?? string.Empty);
+        AssertEqual(rewritten, DedicatedSavePathRules.ResolveActivePath(requested, rewritten,
+            isDedicatedServer: true, newGamePending: true) ?? string.Empty);
+        string selectedSecondColony = Path.Combine("oni-dedicated", "panel-data", "saves", "colony-b", "save_files", "colony-b.sav");
+        AssertEqual(selectedSecondColony, DedicatedSavePathRules.ResolveActivePath(selectedSecondColony, requested, isDedicatedServer: true) ?? string.Empty);
+        AssertEqual(requested, DedicatedSavePathRules.ResolveActivePath(selectedSecondColony, rewritten,
+            isDedicatedServer: true, loadedColonyPath: requested) ?? string.Empty);
+        AssertEqual(requested, SaveLoadRecoveryRules.ActivePathAfterLoad(requested,
+            Path.Combine("backups", "colony-a", "replacement.sav")) ?? string.Empty);
+
+        // With no requested save (for example a newly generated colony), use the path Klei established.
+        string generated = SaveLoadRecoveryRules.ActivePathAfterLoad(null, rewritten) ?? string.Empty;
+        AssertEqual(rewritten, generated);
+        AssertEqual(Path.Combine(Path.GetDirectoryName(rewritten)!, QuickCheckpointRules.SubFolderName),
+            QuickCheckpointRules.GetDirectoryForActiveSave(generated) ?? string.Empty);
+        AssertTrue(QuickCheckpointRules.GetDirectoryForActiveSave(null) == null);
+        AssertTrue(DedicatedSavePathRules.ShouldPinFirstSave(null, requested, requested, isDedicatedServer: true, isAutoSave: false));
+        AssertFalse(DedicatedSavePathRules.ShouldPinFirstSave(null, rewritten, rewritten, isDedicatedServer: true, isAutoSave: true));
+        AssertFalse(DedicatedSavePathRules.ShouldPinFirstSave(requested, rewritten, rewritten, isDedicatedServer: true, isAutoSave: false));
+        AssertFalse(DedicatedSavePathRules.ShouldPinFirstSave(null, requested, rewritten, isDedicatedServer: true, isAutoSave: false));
+        AssertFalse(DedicatedSavePathRules.ShouldPinFirstSave(null, Path.Combine("temp", "cp_manual.sav"),
+            Path.Combine("temp", "cp_manual.sav"), isDedicatedServer: true, isAutoSave: false));
+        AssertFalse(DedicatedSavePathRules.ShouldPinFirstSave(null, Path.Combine("temp", "oni_isolated_snap_1.sav"),
+            Path.Combine("temp", "oni_isolated_snap_1.sav"), isDedicatedServer: true, isAutoSave: false));
+        AssertFalse(DedicatedSavePathRules.ShouldPinFirstSave(null, Path.Combine("temp", "oni_join_snap_1.sav"),
+            Path.Combine("temp", "oni_join_snap_1.sav"), isDedicatedServer: true, isAutoSave: false));
+        AssertFalse(DedicatedSavePathRules.ShouldPinFirstSave(null, Path.Combine("server", "backups", "run", "colony.sav"),
+            Path.Combine("server", "backups", "run", "colony.sav"), isDedicatedServer: true, isAutoSave: false));
+        AssertTrue(DedicatedSavePathRules.ShouldPinFirstSave(requested, rewritten, rewritten,
+            isDedicatedServer: true, isAutoSave: false, newGamePending: true));
     }
 
     private static void PauseHoldSnapshotCaptureReason()

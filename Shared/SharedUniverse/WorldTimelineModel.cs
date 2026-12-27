@@ -200,6 +200,12 @@ namespace Shared.SharedUniverse
             SecondaryClaims.Clear();
         }
 
+        public void Forget(int worldId)
+        {
+            _entries.Remove(worldId);
+            SecondaryClaims.Release(null, worldId, true, out _);
+        }
+
         public WorldTimelineEntry GetOrCreate(int worldId, double initialActiveSeconds = 0.0)
         {
             if (!_entries.TryGetValue(worldId, out var entry))
@@ -548,7 +554,7 @@ namespace Shared.SharedUniverse
                     ActiveSeconds = Math.Max(0.0, active),
                     TotalPausedSeconds = Math.Max(0.0, totalPaused),
                     PausedSinceGlobalTime = pausedSince,
-                    PendingTimeShiftSeconds = Math.Max(0.0, pendingShift),
+                    PendingTimeShiftSeconds = double.IsNaN(pendingShift) || double.IsInfinity(pendingShift) ? 0 : pendingShift,
                 };
             }
 
@@ -607,7 +613,7 @@ namespace Shared.SharedUniverse
                 if (prev.TryGetValue(copy.WorldId, out var old))
                 {
                     // Preserve any unconsumed local rollback time shift so an early host snapshot never wipes it.
-                    if (old.PendingTimeShiftSeconds > 0.0)
+                    if (old.PendingTimeShiftSeconds != 0.0)
                         copy.PendingTimeShiftSeconds = old.PendingTimeShiftSeconds;
 
                     if (old.PauseReason != copy.PauseReason

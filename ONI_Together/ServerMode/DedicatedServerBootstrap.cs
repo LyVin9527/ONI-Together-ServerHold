@@ -231,6 +231,7 @@ namespace ONI_Together.ServerMode
                 yield break;
             }
 
+            string colonyPath = Path.GetFullPath(resolvedSave!);
             if (!Shared.SharedUniverse.SaveFileVerifier.VerifySaveFile(resolvedSave, out string damage))
             {
                 string damagedSave = resolvedSave!;
@@ -252,6 +253,9 @@ namespace ONI_Together.ServerMode
 
             MultiplayerSession.ShouldHostAfterLoad = cfg.AutoStartHost;
             KCrashReporter.MOST_RECENT_SAVEFILE = resolvedSave;
+            // SaveLoader.Load rewrites the active path for autosave-header saves. Keep the path the dedicated server
+            // selected so the active colony and its Quick SL checkpoints stay beside the configured save.
+            HostLoadRecovery.ExpectedActivePath = colonyPath; // A recovery candidate is only the read source.
             SaveLoader.SetActiveSaveFilePath(resolvedSave);
             App.LoadScene("backend");
         }
