@@ -48,6 +48,28 @@ namespace Shared.SharedUniverse
         }
 
         /// <summary>
+        /// The player who owns a flying rocket interior: the owner of the planet it launched from,
+        /// or the owner of its destination planet when launched from an unclaimed asteroid.
+        /// </summary>
+        public static string? OwnerOf(FlyingInterior interior) => interior.FromOwner ?? interior.ToOwner;
+
+        /// <summary>
+        /// The flying rocket interiors that pause together when <paramref name="owner"/> manually pauses their planet.
+        /// </summary>
+        public static List<int> PauseWith(string? owner, IEnumerable<FlyingInterior>? flying)
+        {
+            var result = new List<int>();
+            if (string.IsNullOrEmpty(owner) || flying == null)
+                return result;
+            foreach (var interior in flying)
+            {
+                if (Same(OwnerOf(interior), owner))
+                    result.Add(interior.WorldId);
+            }
+            return result;
+        }
+
+        /// <summary>
         /// The interiors that run again when a planet of this player does. One between planets nobody owns is always among them:
         /// it was given another destination, or a planet was given up, while it was frozen, and no owner would wake it any more.
         /// </summary>

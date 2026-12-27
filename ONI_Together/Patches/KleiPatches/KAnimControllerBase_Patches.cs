@@ -486,5 +486,32 @@ namespace ONI_Together.Patches.KleiPatches
 				}
 			}
 		}
+
+		// Guard against OverlayModes.* (e.g. Decor.Update) propagating SetLayer through
+		// KAnimLink / KBatchedAnimTracker onto an already-destroyed slave KBatchedAnimController,
+		// which throws Component.ThrowDestroyed() on OniMoono when touching base.gameObject.layer.
+		[HarmonyPatch(typeof(KBatchedAnimController), nameof(KBatchedAnimController.SetLayer), new[] { typeof(int) })]
+		public class KBatchedAnimController_SetLayer_DestroyedGuardPatch
+		{
+			public static bool Prefix(KBatchedAnimController __instance)
+			{
+				return __instance != null;
+			}
+		}
+
+		// Vanilla KAnimLink.Unregister checks `if (slave != null)` before detaching `slave.SetLayer`
+		// from `master.onLayerChanged`; if `slave` was already destroyed, Unity's overloaded `!=`
+		// evaluates false and leaks the dead delegate on `master`.
+		[HarmonyPatch(typeof(KAnimLink), nameof(KAnimLink.Unregister))]
+		public class KAnimLink_Unregister_DeadSlaveCleanupPatch
+		{
+			public static void Postfix(KAnimControllerBase ___master, KAnimControllerBase ___slave)
+			{
+				if (___master != null && !ReferenceEquals(___slave, null) && ___slave == null)
+				{
+					___master.onLayerChanged -= ___slave.SetLayer;
+				}
+			}
+		}
 	}
 }

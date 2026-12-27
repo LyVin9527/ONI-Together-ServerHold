@@ -581,6 +581,45 @@ namespace ONI_Together.SharedUniverse
 				&& (world.ParentWorldId == world.id || world.ParentWorldId == ClusterManager.INVALID_WORLD_IDX);
 		}
 
+		/// <summary>Resolves the owning player key of a flying rocket interior (usable on both host and client).</summary>
+		public static string TryGetFlyingInteriorOwner(int worldId)
+		{
+			var world = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
+			if (!IsFlyingInterior(world))
+				return null;
+
+			if (world.TryGetComponent<RocketClusterDestinationSelector>(out var trip) && trip != null)
+			{
+				string fromOwner = OwnerOfPlanetAt(trip.m_prevDestination);
+				string toOwner = OwnerOfPlanetAt(trip.GetDestination());
+				string owner = FlyingInteriorRules.OwnerOf(new FlyingInterior(worldId, fromOwner, toOwner));
+				if (!string.IsNullOrEmpty(owner))
+					return owner;
+			}
+
+			if (world.TryGetComponent<Clustercraft>(out var craft) && craft != null)
+			{
+				string locOwner = OwnerOfPlanetAt(craft.Location);
+				if (!string.IsNullOrEmpty(locOwner))
+					return locOwner;
+			}
+
+			return null;
+		}
+
+		/// <summary>HOST: pauses flying rocket interiors owned by <paramref name="ownerKey"/> when their player pauses a planet.</summary>
+		private static void PauseFlyingInteriorsOf(WorldTimelineModel model, string ownerKey, WorldPauseReason flag, double now)
+		{
+			if (string.IsNullOrEmpty(ownerKey))
+				return;
+			var ids = FlyingInteriorRules.PauseWith(ownerKey, CollectFlyingInteriors());
+			for (int i = 0; i < ids.Count; i++)
+			{
+				if (!model.IsWorldPaused(ids[i]) && ApplySingleWorldPauseHost(model, ids[i], targetPaused: true, flag, now))
+					DebugConsole.Log($"[WorldTimeline] Rocket interior w{ids[i]} ({PodMailState.WorldName(ids[i])}) paused with its owner's planet.");
+			}
+		}
+
 		/// <summary>HOST: rocket interiors in flight with the owners of the planet they left and the one they fly to.</summary>
 		private static List<FlyingInterior> CollectFlyingInteriors()
 		{
@@ -1537,7 +1576,15 @@ namespace ONI_Together.SharedUniverse
 			{
 				bool newlyPaused = model.PauseWorld(worldId, flag, now, now);
 				if (newlyPaused)
+				{
 					ONI_Together.Networking.Synchronization.CellDeltaSyncer.OnWorldFrozen(worldId);
+					if ((flag & WorldPauseReason.Offline) == 0)
+					{
+						var pausedWc = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
+						if (pausedWc == null || !pausedWc.IsModuleInterior)
+							PauseFlyingInteriorsOf(model, PerPlayerOwnership.OwnerOfWorld(worldId), flag, now);
+					}
+				}
 				return newlyPaused;
 			}
 			else

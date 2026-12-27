@@ -1,3 +1,4 @@
+using Shared.SharedUniverse;
 using Shared.Sync;
 
 internal static class SpaceSyncFixTests
@@ -9,6 +10,7 @@ internal static class SpaceSyncFixTests
         ("late dig event does not destroy newer meteor deposit", LateDigEventRejectedAfterNewerCell),
         ("fresh dig event accepted and blocks older cell updates", FreshDigEventAcceptedAndBlocksStale),
         ("legacy zero-frame dig event stays accepted", LegacyZeroFrameDigAccepted),
+        ("flying rocket interior owner and manual pause follow departure planet", FlyingInteriorManualPauseRules),
     };
 
     private static void FogDeduperClearsOnlyRect()
@@ -64,6 +66,29 @@ internal static class SpaceSyncFixTests
         Assert(f.Accept(3, 50), "cell at frame 50");
         Assert(f.TryAcceptEvent(3, 0), "legacy frame 0 event accepted");
         Assert(f.FrameOf(3) == 50, "frame 0 event does not clobber existing floor");
+    }
+
+    private static void FlyingInteriorManualPauseRules()
+    {
+        var flying = new[]
+        {
+            new FlyingInterior(16, "guid:alice", null),
+            new FlyingInterior(17, "guid:alice", "guid:bob"),
+            new FlyingInterior(18, null, "guid:alice"),
+            new FlyingInterior(19, "guid:bob", "guid:alice"),
+            new FlyingInterior(20, null, null),
+        };
+        Assert(FlyingInteriorRules.OwnerOf(flying[0]) == "guid:alice", "departure owner wins");
+        Assert(FlyingInteriorRules.OwnerOf(flying[1]) == "guid:alice", "departure owner wins over destination");
+        Assert(FlyingInteriorRules.OwnerOf(flying[2]) == "guid:alice", "destination owner fallback when departing unclaimed");
+        Assert(FlyingInteriorRules.OwnerOf(flying[3]) == "guid:bob", "bob owns rocket he launched");
+        Assert(FlyingInteriorRules.OwnerOf(flying[4]) == null, "unowned between unclaimed planets");
+
+        var alicePaused = FlyingInteriorRules.PauseWith("guid:alice", flying);
+        Assert(alicePaused.Count == 3 && alicePaused.Contains(16) && alicePaused.Contains(17) && alicePaused.Contains(18),
+            "pausing alice pauses her launched rockets and unclaimed->alice rocket, not bob's");
+        var bobPaused = FlyingInteriorRules.PauseWith("guid:bob", flying);
+        Assert(bobPaused.Count == 1 && bobPaused[0] == 19, "pausing bob pauses only bob's rocket");
     }
 
     private static void Assert(bool cond, string msg)

@@ -29,7 +29,11 @@ namespace ONI_Together.Rockets
 		[HarmonyPatch(typeof(Clustercraft), nameof(Clustercraft.OnPrefabInit))]
 		internal static class Clustercraft_OnPrefabInit_Patch
 		{
-			public static void Postfix(Clustercraft __instance) => __instance.gameObject.AddOrGet<NetworkIdentity>();
+			public static void Postfix(Clustercraft __instance)
+			{
+				if (__instance != null)
+					__instance.gameObject.AddOrGet<NetworkIdentity>();
+			}
 		}
 
 		// Ensure rocket interior doors carry NetworkIdentity on prefab init so SaveLoadRoot preserves their NetId
@@ -55,6 +59,7 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(LaunchPad __instance, BuildingDef moduleDefID, IList<Tag> elements, ref GameObject __result, out RocketOpState __state)
 			{
+				if (__instance == null) { __state = default; return false; }
 				__state = RocketOpState.Capture(RocketOpKind.AddBase, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 					return true;
@@ -63,8 +68,11 @@ namespace ONI_Together.Rockets
 				return false;
 			}
 
-			public static void Postfix(LaunchPad __instance, BuildingDef moduleDefID, IList<Tag> elements, GameObject __result, RocketOpState __state) =>
+			public static void Postfix(LaunchPad __instance, BuildingDef moduleDefID, IList<Tag> elements, GameObject __result, RocketOpState __state)
+			{
+				if (__instance == null) return;
 				RocketAssemblySync.OnHostApplied(RocketOpKind.AddBase, __state.TargetNetId, __state.TargetCell, __instance.gameObject, moduleDefID, elements, __result, __state.Instant);
+			}
 		}
 
 		[HarmonyPatch(typeof(ReorderableBuilding), nameof(ReorderableBuilding.AddModule))]
@@ -72,6 +80,7 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ReorderableBuilding __instance, BuildingDef def, IList<Tag> buildMaterials, ref GameObject __result, out RocketOpState __state)
 			{
+				if (__instance == null) { __state = default; return false; }
 				__state = RocketOpState.Capture(RocketOpKind.Add, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 					return true;
@@ -80,8 +89,11 @@ namespace ONI_Together.Rockets
 				return false;
 			}
 
-			public static void Postfix(ReorderableBuilding __instance, BuildingDef def, IList<Tag> buildMaterials, GameObject __result, RocketOpState __state) =>
+			public static void Postfix(ReorderableBuilding __instance, BuildingDef def, IList<Tag> buildMaterials, GameObject __result, RocketOpState __state)
+			{
+				if (__instance == null) return;
 				RocketAssemblySync.OnHostApplied(RocketOpKind.Add, __state.TargetNetId, __state.TargetCell, __instance.gameObject, def, buildMaterials, __result, __state.Instant);
+			}
 		}
 
 		[HarmonyPatch(typeof(ReorderableBuilding), nameof(ReorderableBuilding.ConvertModule))]
@@ -89,6 +101,7 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ReorderableBuilding __instance, BuildingDef toModule, IList<Tag> materials, ref GameObject __result, out RocketOpState __state)
 			{
+				if (__instance == null) { __state = default; return false; }
 				__state = RocketOpState.Capture(RocketOpKind.Convert, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 				{
@@ -100,8 +113,31 @@ namespace ONI_Together.Rockets
 				return false;
 			}
 
-			public static void Postfix(ReorderableBuilding __instance, BuildingDef toModule, IList<Tag> materials, GameObject __result, RocketOpState __state) =>
+			public static void Postfix(ReorderableBuilding __instance, BuildingDef toModule, IList<Tag> materials, GameObject __result, RocketOpState __state)
+			{
+				if (__instance == null) return;
 				RocketAssemblySync.OnHostApplied(RocketOpKind.Convert, __state.TargetNetId, __state.TargetCell, __instance.gameObject, toModule, materials, __result, __state.Instant);
+			}
+		}
+
+		/// <summary>
+		/// Prunes already-destroyed modules from ReorderableBuilding.toBeRemoved before Sort/RemoveModule runs;
+		/// prevents OniMoono Component.ThrowDestroyed() NRE from aborting ProcessToBeRemoved before toBeRemoved.Clear().
+		/// </summary>
+		[HarmonyPatch(typeof(ReorderableBuilding), "ProcessToBeRemoved")]
+		internal static class ReorderableBuilding_ProcessToBeRemoved_Patch
+		{
+			public static void Prefix()
+			{
+				var list = ReorderableBuilding.toBeRemoved;
+				if (list == null || list.Count == 0)
+					return;
+				for (int i = list.Count - 1; i >= 0; i--)
+				{
+					if (list[i] == null)
+						list.RemoveAt(i);
+				}
+			}
 		}
 
 		[HarmonyPatch(typeof(ReorderableBuilding), nameof(ReorderableBuilding.RemoveModule))]
@@ -109,6 +145,11 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ReorderableBuilding __instance, out RocketOpState __state)
 			{
+				if (__instance == null)
+				{
+					__state = default;
+					return false;
+				}
 				__state = RocketOpState.Capture(RocketOpKind.Remove, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 				{
@@ -119,8 +160,11 @@ namespace ONI_Together.Rockets
 				return false;
 			}
 
-			public static void Postfix(ReorderableBuilding __instance, RocketOpState __state) =>
+			public static void Postfix(ReorderableBuilding __instance, RocketOpState __state)
+			{
+				if (__instance == null) return;
 				RocketAssemblySync.OnHostApplied(RocketOpKind.Remove, __state.TargetNetId, __state.TargetCell, __instance.gameObject, null, null, null, __state.Instant);
+			}
 		}
 
 		[HarmonyPatch(typeof(ReorderableBuilding), nameof(ReorderableBuilding.SwapWithAbove))]
@@ -128,6 +172,7 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ReorderableBuilding __instance, out RocketOpState __state)
 			{
+				if (__instance == null) { __state = default; return false; }
 				__state = RocketOpState.Capture(RocketOpKind.SwapUp, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 					return true;
@@ -135,8 +180,11 @@ namespace ONI_Together.Rockets
 				return false;
 			}
 
-			public static void Postfix(ReorderableBuilding __instance, RocketOpState __state) =>
+			public static void Postfix(ReorderableBuilding __instance, RocketOpState __state)
+			{
+				if (__instance == null) return;
 				RocketAssemblySync.OnHostApplied(RocketOpKind.SwapUp, __state.TargetNetId, __state.TargetCell, __instance.gameObject, null, null, null, __state.Instant);
+			}
 		}
 
 		[HarmonyPatch(typeof(ReorderableBuilding), nameof(ReorderableBuilding.SwapWithBelow))]
@@ -144,6 +192,7 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ReorderableBuilding __instance, out RocketOpState __state)
 			{
+				if (__instance == null) { __state = default; return false; }
 				__state = RocketOpState.Capture(RocketOpKind.SwapDown, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 					return true;
@@ -151,8 +200,11 @@ namespace ONI_Together.Rockets
 				return false;
 			}
 
-			public static void Postfix(ReorderableBuilding __instance, RocketOpState __state) =>
+			public static void Postfix(ReorderableBuilding __instance, RocketOpState __state)
+			{
+				if (__instance == null) return;
 				RocketAssemblySync.OnHostApplied(RocketOpKind.SwapDown, __state.TargetNetId, __state.TargetCell, __instance.gameObject, null, null, null, __state.Instant);
+			}
 		}
 
 		/// <summary>The module calls place with the active-world rule; lifted for served requests and replays only.</summary>

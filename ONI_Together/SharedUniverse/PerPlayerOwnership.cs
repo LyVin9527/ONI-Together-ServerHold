@@ -50,12 +50,15 @@ namespace ONI_Together.SharedUniverse
 
 		private static bool UseHostView => !WorldImmigrationState.IsClientRoleNow();
 
-		/// <summary>Owner key of the world (after resolving rocket interiors), or null when nobody owns it.</summary>
+		/// <summary>Owner key of the world (after resolving docked and flying rocket interiors), or null when nobody owns it.</summary>
 		public static string OwnerOfWorld(int worldId)
 		{
 			worldId = HomeWorldOf(worldId);
 			if (worldId < 0)
 				return null;
+			var wc = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
+			if (wc != null && wc.IsModuleInterior)
+				return WorldTimelineService.TryGetFlyingInteriorOwner(worldId);
 			if (UseHostView)
 			{
 				var claims = SharedUniverseState.Instance?.Model.Claims;
