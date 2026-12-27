@@ -67,6 +67,48 @@ namespace ONI_Together.Networking.Packets.World
 
 		public static void ResetOnLevelLoad() => Deduper.Clear();
 
+		internal static void OnWorldLiveSwapped(int x0, int y0, int x1, int y1) => Deduper.ClearRect(x0, y0, x1, y1);
+
+		internal static void SendWorldEmitterRevealsToPlayer(ulong peerId, Shared.SharedUniverse.WorldRect rect)
+		{
+			if (!MultiplayerSession.IsHostInSession || peerId == 0 || peerId == MultiplayerSession.HostUserID)
+				return;
+
+			try
+			{
+				var dupes = global::Components.LiveMinionIdentities.GetWorldItems(rect.WorldId);
+				if (dupes == null)
+					return;
+
+				for (int i = 0; i < dupes.Count; i++)
+				{
+					var mi = dupes[i];
+					if (mi == null || mi.gameObject == null || mi.gameObject.HasTag(GameTags.Dead))
+						continue;
+					if (!mi.TryGetComponent<GridVisibility>(out var gv) || gv == null || gv.radius < 0 || gv.radius > 128)
+						continue;
+					int cell = Grid.PosToCell(mi);
+					if (!Grid.IsValidCell(cell))
+						continue;
+					Grid.CellToXY(cell, out int bx, out int by);
+					if (!rect.ContainsTile(bx, by))
+						continue;
+
+					PacketSender.SendToPlayer(peerId, new FogRevealSyncPacket
+					{
+						BaseX = bx,
+						BaseY = by,
+						Radius = gv.radius,
+						InnerRadius = gv.innerRadius,
+					}, PacketSendMode.Reliable);
+				}
+			}
+			catch (System.Exception ex)
+			{
+				ONI_Together.DebugTools.DebugConsole.LogWarning($"[FogRevealSync] Post-swap catch-up for {peerId} on w{rect.WorldId} failed: {ex.Message}");
+			}
+		}
+
 		internal static void OnHostReveal(int baseX, int baseY, int radius, float innerRadius)
 		{
 			if (!MultiplayerSession.IsHostInSession || !MultiplayerSession.SessionHasPlayers)
@@ -74,7 +116,7 @@ namespace ONI_Together.Networking.Packets.World
 			if (FogRevealSyncPacket.IsApplying || Game.Instance == null || !Game.Instance.isSpawned
 				|| ONI_Together.SharedUniverse.LiveWorldSwapGuard.ShouldSuppressTile(baseX, baseY))
 				return;
-			if (!Deduper.ShouldBroadcast(baseX, baseY, radius))
+			if (!Deduper.ShouldBroadcast(baseX, baseY, radius, innerRadius))
 				return;
 
 			PacketSender.SendToAllClients(new FogRevealSyncPacket

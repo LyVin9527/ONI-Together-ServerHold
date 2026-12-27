@@ -600,7 +600,10 @@ namespace ONI_Together.SharedUniverse
 					OxySyncManager.SendDirtyCatchUpToPlayer(peerId);
 					Networking.Synchronization.LogicTickBundleSync.OnLiveSwapAck(peerId); // Slice 4: a fresh logic keyframe
 					if (ackRect.HasValue)
+					{
 						ONI_Together.Networking.Packets.World.Buildings.RequestOperationalStatePacket.SendWorldToPlayer(peerId, ackRect.Value);
+						ONI_Together.Networking.Packets.World.FogRevealSyncManager.SendWorldEmitterRevealsToPlayer(peerId, ackRect.Value);
+					}
 					ConduitFlowSyncer.ForceRefreshForPlayer(peerId);
 					SolidConduitSyncer.ForceRefreshForPlayer(peerId);
 					CellDeltaSyncer.ForceViewportCatchUpForPlayer(peerId);
@@ -2026,7 +2029,10 @@ namespace ONI_Together.SharedUniverse
 						{
 							byte vis = visRect[localIdx];
 							Grid.Visible[cell] = vis;
-							Grid.Revealed[cell] = vis > 0;
+							// Grid.Revealed marks cells that already triggered GridVisibility.Reveal() as an origin,
+							// not whether the cell is visible. Vanilla SaveLoader.Load starts with all false; marking
+							// vis > 0 poisoned previously-visible halo cells so duplicants could never extend fog past them.
+							Grid.Revealed[cell] = false;
 						}
 
 						if (hasSpawn && Grid.Spawnable != null && cell < Grid.Spawnable.Length)
@@ -2409,7 +2415,14 @@ namespace ONI_Together.SharedUniverse
 			// client drops the ones from before the swap and starts W's per-cell order over.
 			CellOrder.OnWorldLiveSwapped(worldId, payload.SwapId, rect, isHost);
 			if (isHost)
+			{
 				CellDeltaSyncer.OnWorldLiveSwapped(worldId);
+				ONI_Together.Networking.Packets.World.FogRevealSyncManager.OnWorldLiveSwapped(rect.OffsetX, rect.OffsetY, rect.MaxXExclusive, rect.MaxYExclusive);
+			}
+			else
+			{
+				ONI_Together.Networking.Packets.World.ClusterHazardSyncManager.PurgeClientLocalComets(rect);
+			}
 			ConduitFlowSyncer.OnWorldLiveSwapped(worldId);
 			SuitTankSyncManager.OnWorldLiveSwapped(worldId, isHost);
 			Networking.Synchronization.ThermalSync.OnWorldLiveSwapped(worldId, rect, isHost); // ---- Slice 4b: thermal streams ----

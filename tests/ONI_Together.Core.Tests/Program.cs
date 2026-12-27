@@ -74,6 +74,7 @@ tests = tests.Concat(AuditBatch2Tests.All).ToArray(); // own line: audit 2026-12
 tests = tests.Concat(AuditBatch3Tests.All).ToArray(); // own line: audit 2026-12-22, batch 3 (building, settings, panels)
 tests = tests.Concat(AuditBatch4Tests.All).ToArray(); // own line: audit 2026-12-22, batch 4 (long uptime, performance, settings files)
 tests = tests.Concat(BuildingHpSyncTests.All).ToArray(); // own line: BuildingHP event transitions on client SetHitPoints
+tests = tests.Concat(SpaceSyncFixTests.All).ToArray(); // own line: space fog/rollback, entombed, dig order, comet & unstable pool fixes
 
 var failures = 0;
 foreach (var test in tests)

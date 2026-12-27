@@ -462,7 +462,137 @@ namespace ONI_Together.Patches.World
 		[HarmonyPatch(typeof(EntombedItemManager), "SpawnObjects", new[] { typeof(List<int>) })]
 		internal static class EntombedItemManager_SpawnObjects_ClientPatch
 		{
-			private static bool Prefix() => !IsClientInSession();
+			private static bool Prefix(EntombedItemManager __instance, List<int> uncovered_item_indices)
+			{
+				if (!IsClientInSession()) return true;
+				if (__instance == null || uncovered_item_indices == null || uncovered_item_indices.Count == 0)
+					return false;
+
+				// Clear the FXFront buried-object crack visualizer and local entombed record when the cell
+				// is uncovered, while still suppressing local SpawnResource (the host sends the real ore drop).
+				uncovered_item_indices.Sort();
+				uncovered_item_indices.Reverse();
+				var visualizer = Game.Instance != null ? Game.Instance.GetComponent<EntombedItemVisualizer>() : null;
+				int prevIdx = int.MaxValue;
+				for (int i = 0; i < uncovered_item_indices.Count; i++)
+				{
+					int idx = uncovered_item_indices[i];
+					if (idx < 0 || idx >= __instance.cells.Count || idx == prevIdx)
+						continue;
+					prevIdx = idx;
+					int cell = __instance.cells[idx];
+					visualizer?.RemoveItem(cell);
+					__instance.RemoveItem(idx);
+				}
+				return false;
+			}
+		}
+
+		/// <summary>
+		/// Fixes vanilla UnstableGroundManager pool leak (Update/ClearCell call ReleaseGO without returning to pool),
+		/// guards null entries that would hang Update(), and skips headless-only sandPuff particles on dedicated server.
+		/// </summary>
+		internal static class UnstableGroundPoolFix
+		{
+			[ThreadStatic]
+			private static bool _inReleaseFunc;
+			private static readonly HashSet<int> PooledIds = new HashSet<int>();
+
+			internal static void ResetOnLevelLoad() => PooledIds.Clear();
+
+			internal static void ReturnToPool(UnstableGroundManager mgr, GameObject go)
+			{
+				if (mgr == null || go == null)
+					return;
+				if (go.TryGetComponent<UnstableGround>(out var ug)
+					&& mgr.runtimeInfo != null
+					&& mgr.runtimeInfo.TryGetValue(ug.element, out var info)
+					&& info.pool != null
+					&& PooledIds.Add(go.GetInstanceID()))
+				{
+					info.pool.ReleaseInstance(go);
+				}
+			}
+
+			[HarmonyPatch(typeof(UnstableGroundManager), "OnPrefabInit")]
+			internal static class OnPrefabInit_Patch
+			{
+				private static void Postfix(UnstableGroundManager __instance)
+				{
+					PooledIds.Clear();
+					if (__instance?.runtimeInfo == null || __instance.runtimeInfo.Count == 0)
+						return;
+					var keys = new List<SimHashes>(__instance.runtimeInfo.Keys);
+					for (int i = 0; i < keys.Count; i++)
+					{
+						var key = keys[i];
+						var info = __instance.runtimeInfo[key];
+						var pool = info.pool;
+						var mgr = __instance;
+						info.releaseFunc = go =>
+						{
+							if (go == null)
+								return;
+							_inReleaseFunc = true;
+							try
+							{
+								mgr.ReleaseGO(go);
+								if (pool != null && PooledIds.Add(go.GetInstanceID()))
+									pool.ReleaseInstance(go);
+							}
+							finally
+							{
+								_inReleaseFunc = false;
+							}
+						};
+						__instance.runtimeInfo[key] = info;
+					}
+				}
+			}
+
+			[HarmonyPatch(typeof(UnstableGroundManager), "Spawn", new[] { typeof(Vector3), typeof(Element), typeof(float), typeof(float), typeof(byte), typeof(int) })]
+			internal static class SpawnInternal_Patch
+			{
+				private static void Postfix(KBatchedAnimController __result)
+				{
+					if (__result != null && __result.gameObject != null)
+						PooledIds.Remove(__result.gameObject.GetInstanceID());
+				}
+			}
+
+			[HarmonyPatch(typeof(UnstableGroundManager), "ReleaseGO", new[] { typeof(GameObject) })]
+			internal static class ReleaseGO_Patch
+			{
+				private static void Postfix(UnstableGroundManager __instance, GameObject go)
+				{
+					if (_inReleaseFunc)
+						return;
+					ReturnToPool(__instance, go);
+				}
+			}
+
+			[HarmonyPatch(typeof(UnstableGroundManager), "SpawnPuff")]
+			internal static class SpawnPuff_DedicatedPatch
+			{
+				private static bool Prefix() => !MultiplayerSession.IsDedicatedServer;
+			}
+
+			[HarmonyPatch(typeof(UnstableGroundManager), "Update")]
+			internal static class Update_NullCompact_Patch
+			{
+				[HarmonyPriority(Priority.First)]
+				private static void Prefix(UnstableGroundManager __instance)
+				{
+					var list = __instance?.fallingObjects;
+					if (list == null || list.Count == 0)
+						return;
+					for (int i = list.Count - 1; i >= 0; i--)
+					{
+						if (list[i] == null)
+							list.RemoveAt(i);
+					}
+				}
+			}
 		}
 
 		[HarmonyPatch(typeof(UnstableGroundManager), "Update")]

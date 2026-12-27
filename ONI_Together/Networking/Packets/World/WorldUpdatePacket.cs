@@ -30,6 +30,20 @@ namespace ONI_Together.Networking.Packets.World
 			order.MarkEvent(cell, hostFrame);
 		}
 
+		/// <summary>
+		/// Protocol 40 (compatible): accepts a reliable cell event only when the client has not already applied a
+		/// newer post-event host Grid frame on <paramref name="cell"/> (prevents a late dig from destroying newly
+		/// deposited meteor regolith).
+		/// </summary>
+		public static bool TryAcceptCellEvent(int cell, uint hostFrame)
+		{
+			if (!Grid.IsValidCell(cell) || Grid.CellCount <= 0)
+				return false;
+			var order = ONI_Together.Networking.Synchronization.CellOrder.Client;
+			order.EnsureSize(Grid.CellCount);
+			return order.TryAcceptEvent(cell, hostFrame);
+		}
+
 		public List<CellUpdate> Updates = new List<CellUpdate>();
 
 		/// <summary>

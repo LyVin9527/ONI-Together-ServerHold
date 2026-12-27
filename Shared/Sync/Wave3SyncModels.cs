@@ -150,22 +150,69 @@ namespace Shared.Sync
 
 	public sealed class FogRevealDeduper
 	{
-		private readonly Dictionary<long, int> _maxRadiusByKey = new Dictionary<long, int>();
+		private readonly struct RevealEntry
+		{
+			public readonly int Radius;
+			public readonly float InnerRadius;
 
-		public int Count => _maxRadiusByKey.Count;
+			public RevealEntry(int radius, float innerRadius)
+			{
+				Radius = radius;
+				InnerRadius = innerRadius;
+			}
+		}
 
-		public void Clear() => _maxRadiusByKey.Clear();
+		private readonly Dictionary<long, RevealEntry> _maxByKey = new Dictionary<long, RevealEntry>();
 
-		public bool ShouldBroadcast(int baseX, int baseY, int radius)
+		public int Count => _maxByKey.Count;
+
+		public void Clear() => _maxByKey.Clear();
+
+		public int ClearRect(int x0, int y0, int x1, int y1)
+		{
+			if (_maxByKey.Count == 0 || x1 <= x0 || y1 <= y0)
+				return 0;
+
+			List<long>? toRemove = null;
+			foreach (var kv in _maxByKey)
+			{
+				int bx = (int)(kv.Key >> 32);
+				int by = unchecked((int)(kv.Key & 0xFFFFFFFFL));
+				if (bx >= x0 && bx < x1 && by >= y0 && by < y1)
+				{
+					toRemove ??= new List<long>();
+					toRemove.Add(kv.Key);
+				}
+			}
+
+			if (toRemove == null)
+				return 0;
+
+			for (int i = 0; i < toRemove.Count; i++)
+				_maxByKey.Remove(toRemove[i]);
+			return toRemove.Count;
+		}
+
+		public bool ShouldBroadcast(int baseX, int baseY, int radius) =>
+			ShouldBroadcast(baseX, baseY, radius, 0f);
+
+		public bool ShouldBroadcast(int baseX, int baseY, int radius, float innerRadius)
 		{
 			if (radius < 0)
 				return false;
 
+			float cleanInner = float.IsNaN(innerRadius) || float.IsInfinity(innerRadius) ? 0f : innerRadius;
 			long key = ((long)baseX << 32) | (uint)baseY;
-			if (_maxRadiusByKey.TryGetValue(key, out int prevRadius) && prevRadius >= radius)
-				return false;
+			if (_maxByKey.TryGetValue(key, out var prev))
+			{
+				if (prev.Radius >= radius && prev.InnerRadius >= cleanInner - 0.001f)
+					return false;
 
-			_maxRadiusByKey[key] = radius;
+				_maxByKey[key] = new RevealEntry(Math.Max(prev.Radius, radius), Math.Max(prev.InnerRadius, cleanInner));
+				return true;
+			}
+
+			_maxByKey[key] = new RevealEntry(radius, cleanInner);
 			return true;
 		}
 	}

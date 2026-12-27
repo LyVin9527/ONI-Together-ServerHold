@@ -29,7 +29,7 @@ namespace Shared.Sync
         private readonly byte[] _otherEpoch = new byte[WorldSlots];
         private readonly double[] _otherSince = new double[WorldSlots];
 
-        public long StaleCells, StalePackets, AdoptedEpochs, Events;
+        public long StaleCells, StalePackets, AdoptedEpochs, Events, StaleEvents;
 
         public CellOrderFilter() => ClearWorlds();
 
@@ -40,7 +40,7 @@ namespace Shared.Sync
         {
             _frame = cellCount > 0 ? new uint[cellCount] : Array.Empty<uint>();
             ClearWorlds();
-            StaleCells = StalePackets = AdoptedEpochs = Events = 0;
+            StaleCells = StalePackets = AdoptedEpochs = Events = StaleEvents = 0;
         }
 
         /// <summary>Resets when the grid size changed (a different save); cheap otherwise.</summary>
@@ -133,6 +133,31 @@ namespace Shared.Sync
             if (first > _frame[cell])
                 _frame[cell] = first;
             Events++;
+        }
+
+        /// <summary>
+        /// Like <see cref="MarkEvent"/>, but returns false when <paramref name="cell"/> already applied a host frame at or
+        /// after <paramref name="hostFrame"/> + 2 (for example, a newly fallen meteor regolith tile after a dig), so a late
+        /// reliable dig event does not destroy newer solid terrain.
+        /// </summary>
+        public bool TryAcceptEvent(int cell, uint hostFrame)
+        {
+            if ((uint)cell >= (uint)_frame.Length)
+                return true;
+            if (hostFrame == 0u)
+            {
+                Events++;
+                return true;
+            }
+            uint first = hostFrame >= uint.MaxValue - 2u ? uint.MaxValue : hostFrame + 2u;
+            if (_frame[cell] >= first)
+            {
+                StaleEvents++;
+                return false;
+            }
+            _frame[cell] = first;
+            Events++;
+            return true;
         }
 
         /// <summary>

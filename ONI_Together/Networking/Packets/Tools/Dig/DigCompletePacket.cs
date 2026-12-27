@@ -58,6 +58,27 @@ public class DigCompletePacket : IPacket, ONI_Together.Networking.Packets.Archit
 
 		bool hasBackwall = BackwallManager.HasBackwall(Cell);
 
+		// Protocol 40 (compatible): reject late dig completions if a newer host cell frame (e.g. newly fallen
+		// meteor regolith) has already been applied to this cell. Still allow a backwall-only dig if backwall remains.
+		bool freshEvent = ONI_Together.Networking.Packets.World.WorldUpdatePacket.TryAcceptCellEvent(Cell, HostFrame);
+		if (!freshEvent && !(Backwall && hasBackwall))
+		{
+			if (!Grid.Solid[Cell])
+			{
+				for (int i = 0; i < (int)ObjectLayer.NumLayers; i++)
+				{
+					GameObject obj = Grid.Objects[Cell, i];
+					if (obj != null && obj.HasTag(new Tag("DigPlacer")))
+					{
+						if (!Backwall && hasBackwall && obj.TryGetComponent<Diggable>(out var diggable) && diggable.WillDigBackwall())
+							continue;
+						obj.DeleteObject();
+					}
+				}
+			}
+			return;
+		}
+
 		// Destroy dig placers or tile visuals unless a foreground-only dig finished and the placer
 		// still intends to dig an underlying DLC5 natural backwall in this cell.
 		for (int i = 0; i < (int)ObjectLayer.NumLayers; i++)
@@ -70,10 +91,6 @@ public class DigCompletePacket : IPacket, ONI_Together.Networking.Packets.Archit
 				obj.DeleteObject();
 			}
 		}
-
-		// Protocol 39: host cell data from before the dig (an out-of-order unreliable delta) can no longer restore
-		// the just-destroyed solid tile onto the client grid.
-		ONI_Together.Networking.Packets.World.WorldUpdatePacket.MarkCellEvent(Cell, HostFrame);
 
 		if (Backwall)
 		{

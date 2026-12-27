@@ -391,6 +391,65 @@ namespace ONI_Together.Networking.Packets.World
 			_lastIdentifyBroadcast.Clear();
 		}
 
+		/// <summary>
+		/// Removes frozen individual Comet/MiniComet entities loaded from a save or restored by a live world swap
+		/// on a client (client Comet.Sim33ms is suppressed and individual comet impacts are host-authoritative).
+		/// </summary>
+		internal static void PurgeClientLocalComets(Shared.SharedUniverse.WorldRect? rect = null)
+		{
+			if (MultiplayerSession.IsHost)
+				return;
+
+			int removed = 0;
+			try
+			{
+				var comets = UnityEngine.Object.FindObjectsByType<Comet>(FindObjectsSortMode.None);
+				if (comets != null)
+				{
+					for (int i = 0; i < comets.Length; i++)
+					{
+						var c = comets[i];
+						if (c == null || c.gameObject == null || c.gameObject.IsNullOrDestroyed())
+							continue;
+						if (rect.HasValue)
+						{
+							var pos = c.transform.GetPosition();
+							if (!rect.Value.ContainsPosition(pos.x, pos.y))
+								continue;
+						}
+						Util.KDestroyGameObject(c.gameObject);
+						removed++;
+					}
+				}
+
+				var minis = UnityEngine.Object.FindObjectsByType<MiniComet>(FindObjectsSortMode.None);
+				if (minis != null)
+				{
+					for (int i = 0; i < minis.Length; i++)
+					{
+						var mc = minis[i];
+						if (mc == null || mc.gameObject == null || mc.gameObject.IsNullOrDestroyed())
+							continue;
+						if (rect.HasValue)
+						{
+							var pos = mc.transform.GetPosition();
+							if (!rect.Value.ContainsPosition(pos.x, pos.y))
+								continue;
+						}
+						Util.KDestroyGameObject(mc.gameObject);
+						removed++;
+					}
+				}
+
+				if (removed > 0)
+					DebugConsole.Log($"[ClusterHazardSyncManager] Purged {removed} stale client-local comet(s){(rect.HasValue ? $" on w{rect.Value.WorldId}" : "")}.");
+			}
+			catch (Exception ex)
+			{
+				DebugConsole.LogWarning($"[ClusterHazardSyncManager] PurgeClientLocalComets failed: {ex.Message}");
+			}
+		}
+
 		public static void SendJoinSnapshot(ulong clientId)
 		{
 			if (!MultiplayerSession.IsHostInSession)

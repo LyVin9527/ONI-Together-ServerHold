@@ -86,6 +86,7 @@ namespace ONI_Together.Patches.GamePatches
             ONI_Together.Networking.Packets.World.BuildingMeterVisualSyncManager.ResetOnLevelLoad();
             ONI_Together.Networking.Packets.World.AttributeLevelsSyncManager.ResetOnLevelLoad();
             ONI_Together.Networking.Packets.World.FogRevealSyncManager.ResetOnLevelLoad();
+            ONI_Together.Patches.World.ClientSimWorldGuards2.UnstableGroundPoolFix.ResetOnLevelLoad();
             ONI_Together.Patches.World.WorldGenPoiBuildingBroadcastPatch.ResetOnLevelLoad();
             ONI_Together.Rockets.StarmapSyncer.ResetOnLevelLoad();
             // A client that reloads in the middle of a live world swap: its coroutine ends with the scene, its flags would not.
@@ -137,6 +138,7 @@ namespace ONI_Together.Patches.GamePatches
       // Instead check for cached connection and ensure we're not the host
       if (GameClient.HasCachedConnection() && !MultiplayerSession.IsHost)
       {
+        ONI_Together.Networking.Packets.World.ClusterHazardSyncManager.PurgeClientLocalComets();
         DebugConsole.Log("[GamePatch] World fully loaded, reconnecting to host from cache...");
         GameClient.ReconnectFromCache();
       }
