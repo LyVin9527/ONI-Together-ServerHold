@@ -60,7 +60,11 @@ namespace ONI_Together.Rockets
 		{
 			public static void Postfix(Clustercraft __instance)
 			{
-				if (__instance != null && __instance.ModuleInterface != null && __instance.ModuleInterface.ClusterModules?.Count == 0)
+				if (__instance == null)
+					return;
+				if (MultiplayerSession.IsHostInSession)
+					SharedUniverse.UniverseAuthorityStateV1.Instance?.RegisterOrSyncCraft(__instance);
+				if (__instance.ModuleInterface != null && __instance.ModuleInterface.ClusterModules?.Count == 0)
 					__instance.StartCoroutine(DeleteIfStillEmpty(__instance));
 			}
 
@@ -74,6 +78,54 @@ namespace ONI_Together.Rockets
 			}
 		}
 
+		[HarmonyPatch(typeof(CraftModuleInterface), nameof(CraftModuleInterface.CompleteSelfDestruct))]
+		internal static class CraftModuleInterface_CompleteSelfDestruct_Patch
+		{
+			public static void Prefix(CraftModuleInterface __instance, out int __state)
+			{
+				__state = 0;
+				if (MultiplayerSession.IsHostInSession && __instance != null)
+				{
+					__state = RocketAssemblySync.NetIdOf(__instance.gameObject);
+					ONI_Together.ServerMode.UniverseLedgerService.OnRocketSelfDestructing(__instance);
+				}
+			}
+
+			public static void Postfix(int __state)
+			{
+				if (MultiplayerSession.IsHostInSession && __state != 0)
+					SharedUniverse.UniverseAuthorityStateV1.Instance?.Model.RetireRocket(null, __state);
+			}
+		}
+
+		// Pre-mutation CabinCreated barrier BEFORE Constructable.FinishConstruction spawns a new habitat module
+		// (never save inside ClustercraftExteriorDoor.OnSpawn / MayCreate where targetWorldId == -1).
+		[HarmonyPatch(typeof(Constructable), "FinishConstruction")]
+		internal static class Constructable_FinishConstruction_CabinBarrier_Patch
+		{
+			public static void Prefix(Constructable __instance)
+			{
+				if (!MultiplayerSession.IsHostInSession || __instance == null)
+					return;
+				if (__instance.building?.Def?.BuildingComplete?.GetComponent<ClustercraftExteriorDoor>() != null)
+					ONI_Together.ServerMode.UniverseLedgerService.PrepareCabinCreatedBarrier(__instance.gameObject);
+			}
+		}
+
+		// Pre-mutation CabinDestroyed barrier BEFORE Deconstructable.OnCompleteWork destroys a habitat module
+		// (never save inside ClustercraftExteriorDoor.OnCleanUp where SaveLoadRoot has already unregistered).
+		[HarmonyPatch(typeof(Deconstructable), "OnCompleteWork")]
+		internal static class Deconstructable_OnCompleteWork_CabinBarrier_Patch
+		{
+			public static void Prefix(Deconstructable __instance)
+			{
+				if (!MultiplayerSession.IsHostInSession || __instance == null)
+					return;
+				if (__instance.GetComponent<ClustercraftExteriorDoor>() != null)
+					ONI_Together.ServerMode.UniverseLedgerService.PrepareCabinDestroyedBarrier(__instance.gameObject);
+			}
+		}
+
 		// --- assembly: side-screen calls (client -> request, host -> broadcast) ---
 
 		[HarmonyPatch(typeof(LaunchPad), nameof(LaunchPad.AddBaseModule))]
@@ -84,7 +136,19 @@ namespace ONI_Together.Rockets
 				if (__instance == null) { __state = default; return false; }
 				__state = RocketOpState.Capture(RocketOpKind.AddBase, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
+				{
+					// U60-764961 LaunchPad.AddBaseModule lacks `if (gameObject == null) return null;` and instantiates
+					// an empty Clustercraft + throws NRE whenever TryPlace fails (occupied cell, existing rocket, blocked space).
+					if (!RocketAssemblySync.CanAddBaseModule(__instance, moduleDefID, __state.Instant, out string reason))
+					{
+						DebugTools.DebugConsole.LogWarning($"[Rockets] Blocked AddBaseModule({moduleDefID?.PrefabID}) on pad @{__state.TargetCell}: {reason}");
+						__result = null;
+						return false;
+					}
+					if (MultiplayerSession.IsHostInSession && __state.Instant && moduleDefID?.BuildingComplete?.GetComponent<ClustercraftExteriorDoor>() != null)
+						ONI_Together.ServerMode.UniverseLedgerService.PrepareCabinCreatedBarrier(__instance.gameObject);
 					return true;
+				}
 				RocketAssemblySync.Request(RocketOpKind.AddBase, __instance.gameObject, moduleDefID, elements);
 				__result = null;
 				return false;
@@ -105,7 +169,11 @@ namespace ONI_Together.Rockets
 				if (__instance == null) { __state = default; return false; }
 				__state = RocketOpState.Capture(RocketOpKind.Add, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
+				{
+					if (MultiplayerSession.IsHostInSession && __state.Instant && def?.BuildingComplete?.GetComponent<ClustercraftExteriorDoor>() != null)
+						ONI_Together.ServerMode.UniverseLedgerService.PrepareCabinCreatedBarrier(__instance.gameObject);
 					return true;
+				}
 				RocketAssemblySync.Request(RocketOpKind.Add, __instance.gameObject, def, buildMaterials);
 				__result = null;
 				return false;
@@ -127,6 +195,13 @@ namespace ONI_Together.Rockets
 				__state = RocketOpState.Capture(RocketOpKind.Convert, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 				{
+					if (MultiplayerSession.IsHostInSession)
+					{
+						if (__instance.GetComponent<ClustercraftExteriorDoor>() != null)
+							ONI_Together.ServerMode.UniverseLedgerService.PrepareCabinDestroyedBarrier(__instance.gameObject);
+						if (__state.Instant && toModule?.BuildingComplete?.GetComponent<ClustercraftExteriorDoor>() != null)
+							ONI_Together.ServerMode.UniverseLedgerService.PrepareCabinCreatedBarrier(__instance.gameObject);
+					}
 					RocketAssemblySync.OwnDestruction(__instance.gameObject);
 					return true;
 				}
@@ -211,6 +286,8 @@ namespace ONI_Together.Rockets
 				__state = RocketOpState.Capture(RocketOpKind.Remove, __instance.gameObject);
 				if (!RocketAssemblySync.ClientMustRedirect)
 				{
+					if (MultiplayerSession.IsHostInSession && __instance.GetComponent<ClustercraftExteriorDoor>() != null)
+						ONI_Together.ServerMode.UniverseLedgerService.PrepareCabinDestroyedBarrier(__instance.gameObject);
 					RocketAssemblySync.OwnDestruction(__instance.gameObject);
 					return true;
 				}
@@ -293,9 +370,21 @@ namespace ONI_Together.Rockets
 		[HarmonyPatch(typeof(CraftModuleInterface), nameof(CraftModuleInterface.AddModule))]
 		internal static class CraftModuleInterface_AddModule_Patch
 		{
-			public static void Postfix(CraftModuleInterface __instance)
+			public static void Postfix(CraftModuleInterface __instance, [HarmonyArgument(0)] RocketModuleCluster newModule)
 			{
-				if (__instance != null) RocketCraftStateSync.MarkDirty(__instance.GetComponent<Clustercraft>());
+				if (__instance == null)
+					return;
+				// RocketCommandConditions / RobotCommandConditions capture CraftInterface by value in OnSpawn;
+				// if a module spawned before attachment, heal any null captured CraftInterface once linked.
+				if (newModule != null)
+				{
+					var cc = newModule.GetComponent<CommandConditions>();
+					if (cc != null && cc.onLaunchPad != null && cc.onLaunchPad.craftInterface == null)
+						cc.onLaunchPad.craftInterface = __instance;
+					if (cc is RobotCommandConditions rcc && rcc.robotPilotReady != null && rcc.robotPilotReady.craftInterface == null)
+						rcc.robotPilotReady.craftInterface = __instance;
+				}
+				RocketCraftStateSync.MarkDirty(__instance.GetComponent<Clustercraft>());
 			}
 		}
 
@@ -566,13 +655,211 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ConditionHasControlStation __instance, ref ProcessCondition.Status __result)
 			{
+				var craft = __instance != null && __instance.module != null ? __instance.module.CraftInterface : null;
+				if (craft == null)
+				{
+					__result = ProcessCondition.Status.Failure;
+					return false;
+				}
 				if (!MultiplayerSession.IsClient)
 					return true;
-				var craft = __instance.module != null ? __instance.module.CraftInterface : null;
-				if (craft != null && craft.GetComponent<WorldContainer>() != null)
+				if (craft.GetComponent<WorldContainer>() != null)
 					return true;
 				__result = ProcessCondition.Status.Failure;
 				return false;
+			}
+		}
+
+		// --- orphan module CraftInterface == null crash guards (host & client) ---
+		// If a RocketModuleCluster is ever detached from a Clustercraft (e.g. build/sync race), its CraftInterface
+		// stays null and periodic 1s condition evaluation or cleanup would otherwise throw an unhandled NRE crash dialog.
+
+		[HarmonyPatch(typeof(RocketProcessConditionDisplayTarget), nameof(RocketProcessConditionDisplayTarget.GetConditionSet))]
+		internal static class RocketProcessConditionDisplayTarget_GetConditionSet_Patch
+		{
+			public static bool Prefix(RocketProcessConditionDisplayTarget __instance, ref List<ProcessCondition> __result)
+			{
+				if (__instance == null)
+				{
+					__result = new List<ProcessCondition>();
+					return false;
+				}
+				if (__instance.craftModuleInterface != null)
+					return true;
+				var module = __instance.GetComponent<RocketModuleCluster>();
+				if (module != null && module.CraftInterface != null)
+					return true;
+				__result = new List<ProcessCondition>();
+				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(RocketProcessConditionDisplayTarget), nameof(RocketProcessConditionDisplayTarget.PopulateConditionSet))]
+		internal static class RocketProcessConditionDisplayTarget_PopulateConditionSet_Patch
+		{
+			public static bool Prefix(RocketProcessConditionDisplayTarget __instance, ref int __result)
+			{
+				if (__instance == null)
+				{
+					__result = 0;
+					return false;
+				}
+				if (__instance.craftModuleInterface != null)
+					return true;
+				var module = __instance.GetComponent<RocketModuleCluster>();
+				if (module != null && module.CraftInterface != null)
+					return true;
+				__result = 0;
+				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(ConditionOnLaunchPad), nameof(ConditionOnLaunchPad.EvaluateCondition))]
+		internal static class ConditionOnLaunchPad_EvaluateCondition_Patch
+		{
+			public static bool Prefix(ConditionOnLaunchPad __instance, ref ProcessCondition.Status __result)
+			{
+				if (__instance != null && __instance.craftInterface != null)
+					return true;
+				__result = ProcessCondition.Status.Failure;
+				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(ConditionDestinationReachable), nameof(ConditionDestinationReachable.EvaluateCondition))]
+		internal static class ConditionDestinationReachable_EvaluateCondition_Patch
+		{
+			public static bool Prefix(ConditionDestinationReachable __instance, ref ProcessCondition.Status __result)
+			{
+				if (__instance == null || __instance.module == null)
+				{
+					__result = ProcessCondition.Status.Failure;
+					return false;
+				}
+				if (__instance.craftRegisterType != LaunchableRocketRegisterType.Clustercraft)
+					return true;
+				var rmc = __instance.module.GetComponent<RocketModuleCluster>();
+				var craft = rmc != null ? rmc.CraftInterface : null;
+				if (craft != null && craft.GetComponent<RocketClusterDestinationSelector>() != null)
+					return true;
+				__result = ProcessCondition.Status.Failure;
+				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(ConditionPilotOnBoard), nameof(ConditionPilotOnBoard.EvaluateCondition))]
+		internal static class ConditionPilotOnBoard_EvaluateCondition_Patch
+		{
+			public static bool Prefix(ConditionPilotOnBoard __instance, ref ProcessCondition.Status __result)
+			{
+				if (__instance != null && __instance.module != null && __instance.rocketModule != null && __instance.rocketModule.CraftInterface != null)
+					return true;
+				__result = ProcessCondition.Status.Failure;
+				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(ConditionPilotOnBoard), nameof(ConditionPilotOnBoard.GetStatusMessage))]
+		internal static class ConditionPilotOnBoard_GetStatusMessage_Patch
+		{
+			public static bool Prefix(ConditionPilotOnBoard __instance, ProcessCondition.Status status, ref string __result)
+			{
+				if (status != ProcessCondition.Status.Warning)
+					return true;
+				if (__instance != null && __instance.rocketModule != null && __instance.rocketModule.CraftInterface != null)
+					return true;
+				__result = global::STRINGS.UI.STARMAP.LAUNCHCHECKLIST.PILOT_BOARDED.FAILURE;
+				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(ConditionPilotOnBoard), nameof(ConditionPilotOnBoard.GetStatusTooltip))]
+		internal static class ConditionPilotOnBoard_GetStatusTooltip_Patch
+		{
+			public static bool Prefix(ConditionPilotOnBoard __instance, ProcessCondition.Status status, ref string __result)
+			{
+				if (status != ProcessCondition.Status.Warning)
+					return true;
+				if (__instance != null && __instance.rocketModule != null && __instance.rocketModule.CraftInterface != null)
+					return true;
+				__result = global::STRINGS.UI.STARMAP.LAUNCHCHECKLIST.PILOT_BOARDED.TOOLTIP.FAILURE;
+				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(ConditionRocketHeight), nameof(ConditionRocketHeight.EvaluateCondition))]
+		internal static class ConditionRocketHeight_EvaluateCondition_Patch
+		{
+			public static bool Prefix(ConditionRocketHeight __instance, ref ProcessCondition.Status __result)
+			{
+				var rmc = __instance != null && __instance.engine != null ? __instance.engine.GetComponent<RocketModuleCluster>() : null;
+				if (rmc != null && rmc.CraftInterface != null)
+					return true;
+				__result = ProcessCondition.Status.Failure;
+				return false;
+			}
+		}
+
+		[HarmonyPatch(typeof(ConditionRobotPilotReady), nameof(ConditionRobotPilotReady.EvaluateCondition))]
+		internal static class ConditionRobotPilotReady_EvaluateCondition_Patch
+		{
+			public static bool Prefix(ConditionRobotPilotReady __instance, ref ProcessCondition.Status __result)
+			{
+				if (__instance == null || __instance.module == null)
+				{
+					__result = ProcessCondition.Status.Failure;
+					return false;
+				}
+				if (__instance.craftRegisterType != LaunchableRocketRegisterType.Clustercraft)
+					return true;
+				var rmc = __instance.module.GetComponent<RocketModuleCluster>();
+				var craft = rmc != null ? rmc.CraftInterface : null;
+				if (craft == null)
+				{
+					__result = ProcessCondition.Status.Failure;
+					return false;
+				}
+				if (__instance.craftInterface == null)
+					__instance.craftInterface = craft;
+				if (craft.GetComponent<RocketClusterDestinationSelector>() == null)
+				{
+					__result = ProcessCondition.Status.Failure;
+					return false;
+				}
+				return true;
+			}
+		}
+
+		[HarmonyPatch(typeof(ConditionRobotPilotReady), nameof(ConditionRobotPilotReady.GetStatusTooltip))]
+		internal static class ConditionRobotPilotReady_GetStatusTooltip_Patch
+		{
+			public static bool Prefix(ConditionRobotPilotReady __instance, ref string __result)
+			{
+				if (__instance == null || __instance.craftRegisterType != LaunchableRocketRegisterType.Clustercraft)
+					return true;
+				var rmc = __instance.module != null ? __instance.module.GetComponent<RocketModuleCluster>() : null;
+				var craft = rmc != null ? rmc.CraftInterface : null;
+				if (craft == null)
+				{
+					__result = global::STRINGS.UI.STARMAP.LAUNCHCHECKLIST.ROBOT_PILOT_DATA_REQUIREMENTS.TOOLTIP.FAILURE_NO_DESTINATION;
+					return false;
+				}
+				if (__instance.craftInterface == null)
+					__instance.craftInterface = craft;
+				return true;
+			}
+		}
+
+		[HarmonyPatch(typeof(RocketModuleCluster), nameof(RocketModuleCluster.OnCleanUp))]
+		internal static class RocketModuleCluster_OnCleanUp_Patch
+		{
+			// Let base.OnCleanUp() run cleanly first; only swallow the NullReferenceException from CraftInterface.RemoveModule(this)
+			// when tearing down an orphaned module whose CraftInterface is null.
+			public static System.Exception Finalizer(RocketModuleCluster __instance, System.Exception __exception)
+			{
+				if (__exception is System.NullReferenceException && (__instance == null || __instance.CraftInterface == null))
+					return null;
+				return __exception;
 			}
 		}
 

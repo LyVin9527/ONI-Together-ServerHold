@@ -66,7 +66,11 @@ namespace ONI_Together.Networking.Packets.World
 
 		internal static GameObject ResolveSpecialTarget(BuildingConfigPacket packet)
 		{
-			if (packet == null || !Grid.IsValidCell(packet.Cell))
+			if (packet == null)
+				return null;
+			if (packet.ConfigHash == InteractionAndDlcHandler.TemporalTearConsumeHash)
+				return ClusterManager.Instance?.GetComponent<ClusterPOIManager>()?.GetTemporalTear()?.gameObject;
+			if (!Grid.IsValidCell(packet.Cell))
 				return null;
 			if ((packet.ConfigHash == UprootPlantHash || packet.ConfigHash == CancelUprootPlantHash) && packet.NetId == 0)
 				return UprootHandler.FindUprootableAtCell(packet.Cell)?.gameObject;
@@ -212,6 +216,29 @@ namespace ONI_Together.Networking.Packets.World
 
 				if (MultiplayerSession.IsHost)
 					PacketSender.SendToAllExcluding(this, new HashSet<ulong> { MultiplayerSession.HostUserID, Sender });
+				return;
+			}
+
+			// TemporalTear is a singleton space POI (Cell == -1): resolve via ClusterPOIManager so both host
+			// and clients execute TemporalTearConsume even without a shared grid cell or NetId.
+			if (ConfigHash == InteractionAndDlcHandler.TemporalTearConsumeHash)
+			{
+				GameObject tearGo = ResolveSpecialTarget(this);
+				if (tearGo == null)
+					return;
+				bool handled;
+				bool wasApplying = IsApplyingPacket;
+				IsApplyingPacket = true;
+				try
+				{
+					handled = BuildingConfigHandlerRegistry.TryHandle(tearGo, this);
+				}
+				finally
+				{
+					IsApplyingPacket = wasApplying;
+				}
+				if (handled && MultiplayerSession.IsHost)
+					PacketSender.SendToAllExcluding(this, new HashSet<ulong> { MultiplayerSession.HostUserID });
 				return;
 			}
 

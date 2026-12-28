@@ -135,6 +135,43 @@ namespace ONI_Together.Rockets
 
 		// --- host ---
 
+		/// <summary>
+		/// Pre-check before calling U60-764961 LaunchPad.AddBaseModule (which lacks a null check on TryPlace and leaks
+		/// an empty Clustercraft + throws NRE when the pad is occupied or placement is blocked).
+		/// </summary>
+		internal static bool CanAddBaseModule(LaunchPad pad, BuildingDef def, bool instant, out string reason)
+		{
+			reason = null;
+			if (pad == null)
+			{
+				reason = "launch pad missing";
+				return false;
+			}
+			if (def == null)
+			{
+				reason = "module def missing";
+				return false;
+			}
+			int bottom = pad.RocketBottomPosition;
+			bool bottomValid = Grid.IsValidCell(bottom);
+			bool hasRocket = pad.HasRocket();
+			bool occupied = bottomValid && Grid.Objects[bottom, (int)ObjectLayer.Building] != null;
+			string placeFail = null;
+			bool validPlace = instant || !bottomValid || hasRocket || occupied
+				|| def.IsValidPlaceLocation(null, bottom, Orientation.Neutral, out placeFail);
+			if (LaunchPadGuardRules.CanAddBaseModule(true, true, bottomValid, hasRocket, occupied, instant, validPlace))
+				return true;
+			if (!bottomValid)
+				reason = "invalid pad cell";
+			else if (hasRocket)
+				reason = "launch pad already has a rocket";
+			else if (occupied)
+				reason = "launch pad bottom cell is occupied";
+			else
+				reason = string.IsNullOrEmpty(placeFail) ? "invalid rocket module placement" : placeFail;
+			return false;
+		}
+
 		private static void Serve(RocketModuleOp request)
 		{
 			string invalid = request.Validate();
@@ -151,6 +188,12 @@ namespace ONI_Together.Rockets
 				def = Assets.GetBuildingDef(request.Prefab);
 				if (def == null || def.BuildingComplete == null || def.BuildingComplete.GetComponent<RocketModuleCluster>() == null)
 					invalid = $"'{request.Prefab}' is not a rocket module";
+			}
+			if (invalid == null && request.Kind == RocketOpKind.AddBase)
+			{
+				var pad = target.GetComponent<LaunchPad>();
+				if (!CanAddBaseModule(pad, def, LocalInstant(RocketOpKind.AddBase), out string padReason))
+					invalid = padReason;
 			}
 			if (invalid != null)
 			{

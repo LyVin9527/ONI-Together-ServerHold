@@ -282,7 +282,10 @@ namespace ONI_Together.Networking
 			// Preserve the player's speed preference across expected save-load disconnect/reconnect cycles so
 			// reconnecting players never drag active 2x/3x teammates down to 1x!
 			if (!isLoadingReconnect && !string.IsNullOrEmpty(removedKey))
+			{
 				ONI_Together.Networking.OxySync.Components.GameSpeedSyncer.OnPlayerDisconnected(removedKey);
+				ONI_Together.SharedUniverse.UniverseAuthorityNetworkBridge.OnPlayerDisconnected(removedKey, existing?.PlayerName);
+			}
 			return removed;
 		}
 

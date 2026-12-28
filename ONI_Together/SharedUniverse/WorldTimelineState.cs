@@ -259,6 +259,14 @@ namespace ONI_Together.SharedUniverse
 			if (phaseClockVersion < 1)
 				MigratePhaseClock(now);
 			Model.TickActiveWorlds(dt, discovered, now);
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null)
+			{
+				auth.HostTickFlightClocks(dt, WorldTimelineService.IsWorldPaused);
+				var expiredCoOpLeases = auth.TickManualPauseLeasesHost();
+				if (expiredCoOpLeases != null && expiredCoOpLeases.Count > 0)
+					WorldTimelineService.OnCoOpManualPauseLeasesExpired(expiredCoOpLeases);
+			}
 			bool cycleChanged = false;
 			for (int i = 0; i < discovered.Count; i++)
 			{
@@ -298,6 +306,7 @@ namespace ONI_Together.SharedUniverse
 			if (MultiplayerSession.IsHost || !IsEnabled)
 				return;
 			Model.TickAllUnpaused(dt);
+			UniverseAuthorityStateV1.Instance?.ClientTickFlightClocks(dt, WorldTimelineService.IsWorldPaused);
 		}
 
 		public void Update()
@@ -346,6 +355,10 @@ namespace ONI_Together.SharedUniverse
 
 			state.EnsureDiscoveredWorldsTracked();
 
+			// Clear any active B4 OfflineFloor once this player is back in game.
+			if (PlayerIdentityService.TryGetPlayerKey(connectionId, out string readyKey) && !string.IsNullOrEmpty(readyKey))
+				UniverseLedgerService.OnPlayerReconnected(readyKey);
+
 			// If this returning player had worlds auto-frozen while offline, convert Offline -> Player pause
 			// and notify them so they can resume safely when ready.
 			if (state.IsEnabled && PlayerIdentityService.TryGetPlayerKey(connectionId, out string playerKey) && !string.IsNullOrEmpty(playerKey))
@@ -353,22 +366,67 @@ namespace ONI_Together.SharedUniverse
 				var owned = WorldTimelineService.GetOwnedWorldIds(playerKey);
 				owned.AddRange(FlyingInteriorRules.ResumeWith(playerKey, WorldTimelineService.CollectFlyingInteriors()));
 				var stillFrozen = state.Model.MarkPlayerReconnected(owned);
+
+				// Stage 2A B6: CoOpOutpost first-member reconnect transitions AllMembersOffline -> Manual
+				// and explicitly notifies the returning player to press Space when ready.
+				bool coopFirstReconnect = false;
+				var firstReconnectWorlds = new List<int>();
+				var auth = UniverseAuthorityStateV1.Instance;
+				if (auth != null)
+				{
+					var transitions = auth.OnPlayerReconnectedHost(playerKey);
+					for (int i = 0; i < transitions.Count; i++)
+					{
+						var tr = transitions[i];
+						if (tr.FirstReconnectManualTransition && tr.Mode == OutpostMode.CoOpOutpost)
+						{
+							coopFirstReconnect = true;
+							firstReconnectWorlds.Add(tr.WorldId);
+						}
+						if (tr.StillPaused && !state.Model.IsWorldPaused(tr.WorldId))
+						{
+							double tNow = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
+							state.Model.PauseWorld(tr.WorldId, WorldPauseReason.Player, tNow, tNow);
+							if (!stillFrozen.Contains(tr.WorldId))
+								stillFrozen.Add(tr.WorldId);
+						}
+					}
+				}
+
 				if (stillFrozen.Count > 0)
 				{
 					WorldTimelineService.RebuildFastLookupFromModel(state.Model, true);
 					WorldTimelineService.SyncNativeConduitFreezeState();
 					state.MarkDirty();
-					DebugConsole.Log($"[WorldTimeline] Reconnected player {DedicatedDiagnostics.FormatActor(connectionId, null, playerKey)} converted {stillFrozen.Count} offline-frozen world(s) [{string.Join(",", stillFrozen)}] to Player pause.");
-					if (MultiplayerSession.IsDedicatedServer)
+					DebugConsole.Log($"[WorldTimeline] Reconnected player {DedicatedDiagnostics.FormatActor(connectionId, null, playerKey)} converted {stillFrozen.Count} offline-frozen world(s) [{string.Join(",", stillFrozen)}] to Player pause (coopFirstReconnect={coopFirstReconnect}).");
+					// B6 CoOpOutpost first-reconnect toasts are delivered once via UniverseAuthoritySnapshotPacket.FirstReconnectManualTransition;
+					// only send the generic dedicated-server toast if there is also a non-CoOp frozen world.
+					bool hasNonCoopFrozen = false;
+					for (int i = 0; i < stillFrozen.Count; i++)
+					{
+						if (!firstReconnectWorlds.Contains(stillFrozen[i]))
+						{
+							hasNonCoopFrozen = true;
+							break;
+						}
+					}
+					if (hasNonCoopFrozen && MultiplayerSession.IsDedicatedServer)
 						WorldTimelineService.SendToast(connectionId, "你的星球当前处于暂停保护状态，按空格键即可恢复运行。");
 				}
 				WorldTimelineService.SyncAutoGlobalPauseWhenAllWorldsFrozen(state.Model);
 				ONI_Together.Networking.OxySync.Components.GameSpeedSyncer.ReevaluateDedicatedSpeed();
+
+				double nowReady = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
+				var snapReady = state.Snapshot(nowReady);
+				PacketSender.SendToPlayer(connectionId, new WorldTimelineStatePacket { Snapshot = snapReady });
+				UniverseAuthorityNetworkBridge.OnClientReady(connectionId, firstReconnectWorlds);
+				return;
 			}
 
 			double now = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
 			var snap = state.Snapshot(now);
 			PacketSender.SendToPlayer(connectionId, new WorldTimelineStatePacket { Snapshot = snap });
+			UniverseAuthorityNetworkBridge.OnClientReady(connectionId);
 		}
 
 		public void ApplyClientSnapshot(WorldTimelineSnapshot snapshot)

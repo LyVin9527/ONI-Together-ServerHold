@@ -46,6 +46,9 @@ namespace ONI_Together.Patches.GamePatches
 				};
 
 				PacketSender.SendToAllClients(packet);
+				var kpid = __result.GetComponent<KPrefabID>();
+				if (kpid != null)
+					ONI_Together.ServerMode.UniverseLedgerService.RecordDupePrinted(kpid.InstanceID, __result.GetMyWorldId());
 				DebugConsole.Log($"[MinionDeliverPatch] Sent EntitySpawnPacket for {__instance.Name} (NetId: {identity.NetId})");
 			}
 			catch (System.Exception ex)

@@ -345,6 +345,8 @@ namespace ONI_Together.SharedUniverse
 					if (WorldTimelineState.Instance != null)
 						WorldTimelineService.SyncAutoGlobalPauseWhenAllWorldsFrozen(WorldTimelineState.Instance.Model);
 					GameSpeedSyncer.ReevaluateDedicatedSpeed();
+					if (ClaimOutcomes.IsAccepted(result.Outcome) && result.Outcome != ClaimOutcome.AlreadyYours)
+						ONI_Together.ServerMode.UniverseLedgerService.OnHomeClaimed(c.WorldId, decision.Key);
 				}
 			}
 			return Finish(result);

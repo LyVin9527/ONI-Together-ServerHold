@@ -80,6 +80,12 @@ tests = tests.Concat(OwnerClusterTests.All).Concat(ScheduleAssignmentSplicerTest
 tests = tests.Concat(SimLiquidTargetTests.All).ToArray();
 tests = tests.Concat(OccupierBarrierTests.All).ToArray();
 tests = tests.Concat(ConduitOutputTests.All).ToArray();
+tests = tests.Concat(Stage0RocketHardeningTests.All).ToArray();
+tests = tests.Concat(Stage1ArchitectureBackboneTests.All).ToArray();
+tests = tests.Concat(Stage2AModelAndGateTests.All).ToArray();
+tests = tests.Concat(Protocol41PacketsTests.All).ToArray();
+tests = tests.Concat(Stage2BCoSignAndOutpostUxTests.All).ToArray();
+tests = tests.Concat(Stage2BIntegrationGuardTests.All).ToArray();
 
 var failures = 0;
 foreach (var test in tests)

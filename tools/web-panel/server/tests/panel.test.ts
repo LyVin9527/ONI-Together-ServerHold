@@ -11,10 +11,19 @@ import WebSocket from 'ws';
 import yauzl from 'yauzl';
 import { createPanelApp, type PanelAppInstance } from '../src/app.js';
 import { normalizeSnapshotList } from '../src/bridgeClient.js';
-import { hashPassword, verifyPassword } from '../src/config.js';
+import { hashPassword, savePanelConfig, verifyPassword, writeJsonAtomic } from '../src/config.js';
 import { SaveDatabase } from '../src/db.js';
 import { normalizeRawLogLines } from '../src/logNormalizer.js';
-import { mergeInGameOps } from '../src/supervisor.js';
+import {
+  copySaveWithSidecars,
+  deleteSaveWithSidecars,
+  encodeCheckpointTimelineBin,
+  parseCheckpointFilename,
+  parseCheckpointTimelineBin,
+  pruneOrphanedSidecars,
+  renameSaveWithSidecars,
+} from '../src/sidecars.js';
+import { ConflictError, mergeInGameOps } from '../src/supervisor.js';
 import {
   buildSyntheticOniSaveBuffer,
   parseOniSaveHeaderFromBuffer,
@@ -1947,5 +1956,618 @@ describe('Regression: First-Session Worldgen Sync, Cross-Save Backup Isolation, 
     assert.equal(syncedIntoBeta, 0, 'Save A external backup MUST NOT contaminate Save B!');
     const syncedIntoAlpha = panel.saveLibrary.syncExternalBackupsIntoSave(alphaId, sharedBackups);
     assert.equal(syncedIntoAlpha, 1, 'Save A external backup MUST sync into Save A!');
+  });
+});
+
+// =========================================================================
+// 5. A-27 & Trap 1 Regression: Checkpoint Sidecars, BOM-less JSON & External Engine Guard
+// =========================================================================
+
+function assertNoUtf8Bom(filePath: string): void {
+  const buf = fs.readFileSync(filePath);
+  const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+  assert.equal(hasBom, false, `JSON file MUST NOT contain UTF-8 BOM: ${filePath}`);
+}
+
+describe('Unit: Checkpoint sidecars (.timeline.bin, .barrier.json, .sav.bak), prefixes & BOM-less JSON', () => {
+  const tmpDir = makeTempDir('sidecars-unit');
+  after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  it('parses C# binary .timeline.bin, cp_presl_ / _cXXXX_pXX prefixes, and pairs/renames/deletes/prunes sidecars without orphans', () => {
+    // 1) Binary CheckpointTimelineMeta v1 roundtrip (including CJK strings)
+    const bin = encodeCheckpointTimelineBin({
+      fileName: 'cp_presl_20261228_045528_c1104_p00.sav',
+      kindByte: 2,
+      fileSizeBytes: 18_500_000,
+      timestampLocalTicks: 639024945280000000n,
+      globalTimeSeconds: 662400.5,
+      globalCycle: 1104,
+      globalCyclePercent: 0,
+      worlds: [
+        {
+          worldId: 0,
+          worldName: '泰拉母星',
+          ownerKey: 'steam:76561198000000001',
+          ownerName: 'Alice',
+          activeSeconds: 443400.25,
+          activeCycle: 739,
+          activeCyclePercent: 12,
+          isPaused: false,
+        },
+        {
+          worldId: 4,
+          worldName: '至冬',
+          ownerKey: 'steam:76561198000000002',
+          ownerName: 'Bob',
+          activeSeconds: 637200.0,
+          activeCycle: 1062,
+          activeCyclePercent: 85,
+          isPaused: true,
+        },
+      ],
+    });
+    const decoded = parseCheckpointTimelineBin(bin);
+    assert.equal(decoded.formatVersion, 1);
+    assert.equal(decoded.fileName, 'cp_presl_20261228_045528_c1104_p00.sav');
+    assert.equal(decoded.kindByte, 2);
+    assert.equal(decoded.globalCycle, 1104);
+    assert.equal(decoded.globalCyclePercent, 0);
+    assert.equal(decoded.worlds.length, 2);
+    assert.equal(decoded.worlds[0].worldName, '泰拉母星');
+    assert.equal(decoded.worlds[1].worldName, '至冬');
+    assert.equal(decoded.worlds[1].isPaused, true);
+
+    // 2) Prefix & cycle/percent parsing (both C# cp_presl_ + _cXXXX_pXX and legacy formats)
+    const autoParsed = parseCheckpointFilename('cp_auto_20261228_045528_c1104_p00.sav');
+    assert.equal(autoParsed.kind, 'checkpoint_auto');
+    assert.equal(autoParsed.cycle, 1104);
+    assert.equal(autoParsed.cyclePercent, 0);
+    assert.ok(autoParsed.timestampMs && autoParsed.timestampMs > 0);
+
+    const preslParsed = parseCheckpointFilename('cp_presl_20261228_045528_c1104_p42.sav');
+    assert.equal(preslParsed.kind, 'checkpoint_prereload');
+    assert.equal(preslParsed.cycle, 1104);
+    assert.equal(preslParsed.cyclePercent, 42);
+
+    const legacyParsed = parseCheckpointFilename('cp_prereload_20261214_c77p10.sav');
+    assert.equal(legacyParsed.kind, 'checkpoint_prereload');
+    assert.equal(legacyParsed.cycle, 77);
+    assert.equal(legacyParsed.cyclePercent, 10);
+
+    // 3) Copy with sidecars + stale sidecar cleanup
+    const srcDir = path.join(tmpDir, 'src');
+    const dstDir = path.join(tmpDir, 'dst');
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.mkdirSync(dstDir, { recursive: true });
+
+    const srcSav = path.join(srcDir, 'cp_a.sav');
+    fs.writeFileSync(srcSav, 'SAV_A');
+    fs.writeFileSync(`${srcSav}.timeline.bin`, bin);
+    fs.writeFileSync(`${srcSav}.barrier.json`, JSON.stringify({ version: 1, checkpointId: 'CP1', coverage: 'Full' }));
+    fs.writeFileSync(srcSav.replace(/\.sav$/, '.barrier.json'), JSON.stringify({ version: 1, checkpointId: 'CP1-alt' }));
+    fs.writeFileSync(`${srcSav}.bak`, 'BAK_A');
+
+    const dstSav = path.join(dstDir, 'Active.sav');
+    fs.writeFileSync(dstSav, 'OLD_ACTIVE');
+    fs.writeFileSync(`${dstSav}.timeline.json`, '{"stale":true}');
+    fs.writeFileSync(dstSav.replace(/\.sav$/, '.png'), 'PNG_KEEP');
+
+    const cpRes = copySaveWithSidecars(srcSav, dstSav, {
+      includePng: true,
+      removeStaleSidecars: true,
+      keepExistingPngWhenSourceMissing: true,
+    });
+    assert.equal(fs.readFileSync(dstSav, 'utf8'), 'SAV_A');
+    assert.equal(fs.existsSync(`${dstSav}.timeline.bin`), true);
+    assert.equal(fs.existsSync(`${dstSav}.barrier.json`), true);
+    assert.equal(fs.existsSync(dstSav.replace(/\.sav$/, '.barrier.json')), true);
+    assert.equal(fs.existsSync(`${dstSav}.bak`), true);
+    assert.equal(fs.existsSync(`${dstSav}.timeline.json`), false, 'Stale destination sidecar must be removed');
+    assert.equal(fs.existsSync(dstSav.replace(/\.sav$/, '.png')), true, 'Existing colony .png must be kept when source has none');
+    assert.equal(cpRes.copiedSidecars.length, 4);
+    assert.equal(cpRes.removedStaleSidecars.length, 1);
+
+    // 4) Rename moves .sav + all paired sidecars without leaving orphans
+    const renamedSav = path.join(dstDir, 'Renamed.sav');
+    const renRes = renameSaveWithSidecars(dstSav, renamedSav, { includePng: true, removeStaleSidecars: true });
+    assert.equal(fs.existsSync(dstSav), false);
+    assert.equal(fs.existsSync(`${dstSav}.timeline.bin`), false);
+    assert.equal(fs.existsSync(`${dstSav}.barrier.json`), false);
+    assert.equal(fs.existsSync(`${dstSav}.bak`), false);
+    assert.equal(fs.existsSync(renamedSav), true);
+    assert.equal(fs.existsSync(`${renamedSav}.timeline.bin`), true);
+    assert.equal(fs.existsSync(`${renamedSav}.barrier.json`), true);
+    assert.equal(fs.existsSync(renamedSav.replace(/\.sav$/, '.barrier.json')), true);
+    assert.equal(fs.existsSync(`${renamedSav}.bak`), true);
+    assert.equal(fs.existsSync(renamedSav.replace(/\.sav$/, '.png')), true);
+    assert.equal(renRes.movedSidecars.length, 5);
+
+    // 5) Delete removes .sav + all paired sidecars + .tmp leftovers
+    fs.writeFileSync(`${renamedSav}.tmp`, 'TEMP');
+    deleteSaveWithSidecars(renamedSav, { includePng: false });
+    assert.equal(fs.existsSync(renamedSav), false);
+    assert.equal(fs.existsSync(`${renamedSav}.timeline.bin`), false);
+    assert.equal(fs.existsSync(`${renamedSav}.barrier.json`), false);
+    assert.equal(fs.existsSync(renamedSav.replace(/\.sav$/, '.barrier.json')), false);
+    assert.equal(fs.existsSync(`${renamedSav}.bak`), false);
+    assert.equal(fs.existsSync(`${renamedSav}.tmp`), false);
+
+    // 6) pruneOrphanedSidecars removes orphaned sidecars but preserves UniverseLedger & valid pairs
+    const cpDir = path.join(tmpDir, 'cp_prune');
+    fs.mkdirSync(path.join(cpDir, 'UniverseLedger'), { recursive: true });
+    fs.writeFileSync(path.join(cpDir, 'keep.sav'), 'KEEP');
+    fs.writeFileSync(path.join(cpDir, 'keep.sav.timeline.bin'), bin);
+    fs.writeFileSync(path.join(cpDir, 'keep.sav.barrier.json'), '{}');
+    fs.writeFileSync(path.join(cpDir, 'orphan1.sav.timeline.bin'), bin);
+    fs.writeFileSync(path.join(cpDir, 'orphan2.sav.barrier.json'), '{}');
+    fs.writeFileSync(path.join(cpDir, 'orphan3.barrier.json'), '{}');
+    fs.writeFileSync(path.join(cpDir, 'orphan4.sav.bak'), 'BAK');
+    fs.writeFileSync(path.join(cpDir, 'UniverseLedger', 'manifest.json'), '{"version":1}');
+    fs.writeFileSync(path.join(cpDir, 'UniverseLedger', 'events.jsonl'), '{"seq":1}\n');
+
+    const orphans = pruneOrphanedSidecars(cpDir);
+    assert.equal(orphans.length, 4);
+    assert.equal(fs.existsSync(path.join(cpDir, 'keep.sav.timeline.bin')), true);
+    assert.equal(fs.existsSync(path.join(cpDir, 'keep.sav.barrier.json')), true);
+    assert.equal(fs.existsSync(path.join(cpDir, 'orphan1.sav.timeline.bin')), false);
+    assert.equal(fs.existsSync(path.join(cpDir, 'orphan2.sav.barrier.json')), false);
+    assert.equal(fs.existsSync(path.join(cpDir, 'orphan3.barrier.json')), false);
+    assert.equal(fs.existsSync(path.join(cpDir, 'orphan4.sav.bak')), false);
+    assert.equal(fs.existsSync(path.join(cpDir, 'UniverseLedger', 'manifest.json')), true);
+    assert.equal(fs.existsSync(path.join(cpDir, 'UniverseLedger', 'events.jsonl')), true);
+
+    // 7) writeJsonAtomic never writes a UTF-8 BOM
+    const jsonOut = path.join(tmpDir, 'bom_check.json');
+    writeJsonAtomic(jsonOut, { colony: '至冬', ok: true });
+    assertNoUtf8Bom(jsonOut);
+    assert.equal(fs.readFileSync(jsonOut)[0], 0x7b, 'JSON must start with ASCII {');
+  });
+});
+
+describe('Integration: Sidecar pairing across Import/Export/Backup/Restore/Delete/Prune/LiveSync & External Engine Guard', () => {
+  const tmpDir = makeTempDir('sidecars-e2e');
+  let panel: PanelAppInstance;
+  let extBridge: http.Server;
+
+  after(async () => {
+    await panel?.close();
+    await new Promise<void>((resolve) => (extBridge ? extBridge.close(() => resolve()) : resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('preserves all sidecars across full lifecycle, emits zero BOM JSON, and blocks duplicate spawn when external engine is reachable', async () => {
+    const dataDir = path.join(tmpDir, 'panel-data');
+    const runHome = path.join(tmpDir, 'run-home');
+    const fakeMoono = path.join(tmpDir, 'FakeOniMoono.exe');
+    fs.writeFileSync(fakeMoono, 'stub');
+
+    let extBridgeUp = false;
+    let extState: 'running' | 'main_menu' = 'running';
+    let extActiveSavePath = '';
+    const extCommands: string[] = [];
+    const extSaveLoads: string[] = [];
+    const token = 'ext-guard-token';
+
+    extBridge = http.createServer(async (req, res) => {
+      if (!extBridgeUp) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      if (req.headers['x-bridge-token'] !== token) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'unauthorized' }));
+        return;
+      }
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      let bodyText = '';
+      for await (const c of req) bodyText += c.toString('utf8');
+      const body = bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {};
+      res.setHeader('Content-Type', 'application/json');
+
+      if (url.pathname === '/api/bridge/health') {
+        res.end(
+          JSON.stringify({
+            ok: true,
+            state: extState,
+            protocolVersion: 40,
+            colony: 'ExternalColony',
+            savePath: extState === 'running' ? extActiveSavePath : '',
+          }),
+        );
+        return;
+      }
+      if (url.pathname === '/api/bridge/save/load') {
+        extSaveLoads.push(String(body.savePath || ''));
+        extState = 'running';
+        extActiveSavePath = String(body.savePath || '');
+        res.end(JSON.stringify({ ok: true, state: 'loading', savePath: extActiveSavePath }));
+        return;
+      }
+      if (url.pathname === '/api/bridge/command') {
+        const cmd = String(body.command || '');
+        extCommands.push(cmd);
+        if (cmd === '/stop') {
+          setTimeout(() => {
+            extBridgeUp = false;
+          }, 40);
+        }
+        res.end(JSON.stringify({ ok: true, output: `ok:${cmd}` }));
+        return;
+      }
+      if (url.pathname === '/api/bridge/telemetry') {
+        res.end(
+          JSON.stringify({
+            ok: true,
+            engine: { state: extState, colony: 'ExternalColony', cycle: 1104, fps: 60, targetFps: 64, protocolVersion: 40 },
+            network: {},
+            sync: {},
+            players: [],
+            worlds: [],
+            census: { dupesAlive: 12 },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === '/api/bridge/logs/recent') {
+        res.end(JSON.stringify({ ok: true, latestSeq: 0, entries: [] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end(JSON.stringify({ ok: false }));
+    });
+    await new Promise<void>((resolve) => extBridge.listen(0, '127.0.0.1', () => resolve()));
+    const extAddr = extBridge.address() as AddressInfo;
+
+    let spawnCount = 0;
+    const mockSpawn = (() => {
+      spawnCount++;
+      const ee = new EventEmitter() as EventEmitter & {
+        pid: number;
+        exitCode: number | null;
+        stdout: PassThrough;
+        stderr: PassThrough;
+        kill: () => boolean;
+      };
+      ee.pid = 51000 + spawnCount;
+      ee.exitCode = null;
+      ee.stdout = new PassThrough();
+      ee.stderr = new PassThrough();
+      ee.kill = () => {
+        ee.exitCode = 0;
+        ee.emit('exit', 0, null);
+        return true;
+      };
+      return ee;
+    }) as unknown as NonNullable<Parameters<typeof createPanelApp>[0]>['spawnProcess'];
+
+    process.env.PANEL_ADMIN_PASSWORD = 'SidecarPassword!99';
+    process.env.ONI_BRIDGE_TOKEN = token;
+    process.env.ONI_MOONO_EXE = fakeMoono;
+    process.env.ONI_SERVER_RUN_HOME = runHome;
+    process.env.ONI_BRIDGE_PORT = String(extAddr.port);
+
+    panel = createPanelApp({
+      dataDir,
+      disableBackgroundLoop: true,
+      gracefulStopTimeoutMs: 1500,
+      spawnProcess: mockSpawn,
+    });
+    const addr = await panel.listen(0, '127.0.0.1');
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    delete process.env.PANEL_ADMIN_PASSWORD;
+    delete process.env.ONI_BRIDGE_TOKEN;
+    delete process.env.ONI_MOONO_EXE;
+    delete process.env.ONI_SERVER_RUN_HOME;
+    delete process.env.ONI_BRIDGE_PORT;
+
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'SidecarPassword!99' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookie = extractCookieValue(loginRes.headers.get('set-cookie'));
+
+    // Prepare rich colony folder with real binary .sav.timeline.bin, Stage 1 .sav.barrier.json / .barrier.json,
+    // .sav.bak, UniverseLedger/, work files, orphaned sidecars, and player_key.txt
+    const srcColony = path.join(tmpDir, 'src_colony');
+    const srcCpDir = path.join(srcColony, 'oni_together_checkpoints');
+    const srcLedgerDir = path.join(srcColony, 'UniverseLedger');
+    fs.mkdirSync(srcCpDir, { recursive: true });
+    fs.mkdirSync(srcLedgerDir, { recursive: true });
+
+    const activeBuf = buildSyntheticOniSaveBuffer({ baseName: '至冬', numberOfCycles: 1105, numberOfDuplicants: 15 });
+    const cpAutoBuf = buildSyntheticOniSaveBuffer({ baseName: '至冬', numberOfCycles: 1104, numberOfDuplicants: 15 });
+    const cpPreslBuf = buildSyntheticOniSaveBuffer({ baseName: '至冬', numberOfCycles: 1103, numberOfDuplicants: 14 });
+    const cpAutoOldBuf = buildSyntheticOniSaveBuffer({ baseName: '至冬', numberOfCycles: 1100, numberOfDuplicants: 13 });
+
+    fs.writeFileSync(path.join(srcColony, '至冬.sav'), activeBuf);
+    fs.writeFileSync(path.join(srcColony, '至冬.sav.bak'), cpAutoBuf);
+    fs.writeFileSync(path.join(srcColony, '至冬.png'), 'PNG_DATA');
+    fs.writeFileSync(path.join(srcColony, 'player_key.txt'), 'steam:SECRET_STRIP');
+    fs.writeFileSync(path.join(srcLedgerDir, 'manifest.json'), JSON.stringify({ version: 1, universeId: 'U1' }));
+    fs.writeFileSync(path.join(srcLedgerDir, 'events.jsonl'), '{"seq":1,"kind":"launch"}\n');
+
+    const cpAutoName = 'cp_auto_20261228_045528_c1104_p00.sav';
+    const cpAutoOldName = 'cp_auto_20261228_030000_c1100_p25.sav';
+    const cpPreslName = 'cp_presl_20261228_045000_c1103_p42.sav';
+
+    const autoBin = encodeCheckpointTimelineBin({
+      fileName: cpAutoName,
+      kindByte: 0,
+      globalCycle: 1104,
+      globalCyclePercent: 0,
+      worlds: [{ worldId: 0, worldName: '泰拉', ownerName: 'Host', activeCycle: 739, activeCyclePercent: 0, isPaused: false }],
+    });
+    const preslBin = encodeCheckpointTimelineBin({
+      fileName: cpPreslName,
+      kindByte: 2,
+      globalCycle: 1103,
+      globalCyclePercent: 42,
+      worlds: [{ worldId: 4, worldName: '至冬', ownerName: 'Guest', activeCycle: 1062, activeCyclePercent: 42, isPaused: true }],
+    });
+
+    fs.writeFileSync(path.join(srcCpDir, cpAutoName), cpAutoBuf);
+    fs.writeFileSync(path.join(srcCpDir, `${cpAutoName}.timeline.bin`), autoBin);
+    fs.writeFileSync(
+      path.join(srcCpDir, `${cpAutoName}.barrier.json`),
+      '\uFEFF' + JSON.stringify({ version: 1, checkpointId: 'CP105', coverage: 'Full', topologyRevision: 31 }),
+    );
+    fs.writeFileSync(path.join(srcCpDir, `${cpAutoName}.bak`), cpAutoBuf);
+
+    fs.writeFileSync(path.join(srcCpDir, cpAutoOldName), cpAutoOldBuf);
+    fs.writeFileSync(path.join(srcCpDir, `${cpAutoOldName}.timeline.bin`), autoBin);
+    fs.writeFileSync(path.join(srcCpDir, `${cpAutoOldName}.barrier.json`), JSON.stringify({ version: 1, checkpointId: 'CP100' }));
+
+    fs.writeFileSync(path.join(srcCpDir, cpPreslName), cpPreslBuf);
+    fs.writeFileSync(path.join(srcCpDir, `${cpPreslName}.timeline.bin`), preslBin);
+    fs.writeFileSync(
+      path.join(srcCpDir, cpPreslName.replace(/\.sav$/, '.barrier.json')),
+      JSON.stringify({ version: 1, checkpointId: 'CP104', reason: 'pre-reload' }),
+    );
+
+    // Plant orphans & work files that MUST NOT survive import
+    fs.writeFileSync(path.join(srcCpDir, 'cp_deleted_orphan.sav.timeline.bin'), autoBin);
+    fs.writeFileSync(path.join(srcCpDir, 'cp_deleted_orphan.sav.barrier.json'), '{}');
+    fs.writeFileSync(path.join(srcCpDir, 'cp_splice_temp.sav'), cpAutoBuf);
+    fs.writeFileSync(path.join(srcCpDir, `${cpAutoName}.tmp`), 'PARTIAL');
+
+    // 1) Local folder import
+    const imported = await panel.saveLibrary.importSaveFromLocalPath(srcColony, { name: '至冬测试' });
+    const saveId = imported.save.id;
+    assert.equal(imported.checkpointCount, 3);
+    assert.equal(imported.strippedFiles.length, 1);
+
+    const activeAbs = panel.saveLibrary.getActiveSaveAbsolutePath(imported.save);
+    const colonyDir = path.dirname(activeAbs);
+    const cpDir = path.join(colonyDir, 'oni_together_checkpoints');
+
+    assert.equal(fs.existsSync(`${activeAbs}.bak`), true, 'Active .sav.bak must survive local folder import');
+    assert.equal(fs.existsSync(path.join(colonyDir, 'UniverseLedger', 'events.jsonl')), true, 'UniverseLedger/events.jsonl must survive import');
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.timeline.bin`)), true, '.sav.timeline.bin must survive import');
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.barrier.json`)), true, '.sav.barrier.json must survive import');
+    assert.equal(fs.existsSync(path.join(cpDir, cpPreslName.replace(/\.sav$/, '.barrier.json'))), true, '.barrier.json must survive import');
+    assert.equal(fs.existsSync(path.join(cpDir, 'cp_deleted_orphan.sav.timeline.bin')), false, 'Orphaned sidecar must be pruned on import');
+    assert.equal(fs.existsSync(path.join(cpDir, 'cp_splice_temp.sav')), false, 'Work file cp_splice_* must be excluded');
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.tmp`)), false, 'Temp .tmp file must be excluded');
+
+    // 2) listBackups parses real .sav.timeline.bin, cp_presl_ prefix, _cXXXX_pXX, and BOM-prefixed .sav.barrier.json
+    const bks = panel.saveLibrary.listBackups(saveId);
+    const autoItem = bks.find((b) => b.fileName === cpAutoName);
+    assert.ok(autoItem);
+    assert.equal(autoItem.kind, 'checkpoint_auto');
+    assert.equal(autoItem.cycle, 1104);
+    assert.equal(autoItem.cyclePercent, 0);
+    assert.equal(autoItem.worlds?.[0]?.worldName, '泰拉');
+    assert.equal(autoItem.barrier?.checkpointId, 'CP105');
+    assert.equal(autoItem.barrier?.topologyRevision, 31);
+    assert.ok(autoItem.sidecars?.includes(`${cpAutoName}.timeline.bin`));
+    assert.ok(autoItem.sidecars?.includes(`${cpAutoName}.barrier.json`));
+    assert.ok(autoItem.sidecars?.includes(`${cpAutoName}.bak`));
+
+    const preslItem = bks.find((b) => b.fileName === cpPreslName);
+    assert.ok(preslItem);
+    assert.equal(preslItem.kind, 'checkpoint_prereload');
+    assert.equal(preslItem.cycle, 1103);
+    assert.equal(preslItem.cyclePercent, 42);
+    assert.equal(preslItem.worlds?.[0]?.worldName, '至冬');
+    assert.equal(preslItem.worlds?.[0]?.isPaused, true);
+    assert.equal(preslItem.barrier?.checkpointId, 'CP104');
+
+    // 3) Offline backup preserves ALL sidecars + UniverseLedger
+    const offlineBk = panel.saveLibrary.createOfflineBackup(saveId, 'sidecar_bk');
+    const bkDir = path.dirname(panel.saveLibrary.resolveSafeDownloadPath(saveId, offlineBk.relPath));
+    assert.equal(fs.existsSync(path.join(bkDir, '至冬.sav.bak')), true);
+    assert.equal(fs.existsSync(path.join(bkDir, 'UniverseLedger', 'events.jsonl')), true);
+    assert.equal(fs.existsSync(path.join(bkDir, 'oni_together_checkpoints', `${cpAutoName}.timeline.bin`)), true);
+    assert.equal(fs.existsSync(path.join(bkDir, 'oni_together_checkpoints', `${cpAutoName}.barrier.json`)), true);
+
+    // 4) Colony Export ZIP -> Re-Import roundtrip preserves ALL sidecars & strips player_key.txt / orphans
+    fs.writeFileSync(path.join(cpDir, 'stray_orphan.sav.barrier.json'), '{}');
+    const exportRes = await fetch(`${baseUrl}/api/saves/${saveId}/export.zip`, { headers: { Cookie: cookie } });
+    assert.equal(exportRes.status, 200);
+    const exportBuf = Buffer.from(await exportRes.arrayBuffer());
+    const exportedMap = await listZipEntryNames(exportBuf);
+    const exportedKeys = Array.from(exportedMap.keys());
+    assert.ok(exportedKeys.some((k) => k.endsWith(`${cpAutoName}.timeline.bin`)), 'Export ZIP must include .sav.timeline.bin');
+    assert.ok(exportedKeys.some((k) => k.endsWith(`${cpAutoName}.barrier.json`)), 'Export ZIP must include .sav.barrier.json');
+    assert.ok(exportedKeys.some((k) => k.endsWith(cpPreslName.replace(/\.sav$/, '.barrier.json'))), 'Export ZIP must include .barrier.json');
+    assert.ok(exportedKeys.some((k) => k.endsWith('至冬.sav.bak')), 'Export ZIP must include .sav.bak');
+    assert.ok(exportedKeys.some((k) => k.endsWith('UniverseLedger/events.jsonl')), 'Export ZIP must include UniverseLedger/events.jsonl');
+    assert.ok(!exportedKeys.some((k) => k.includes('stray_orphan')), 'Export ZIP must NEVER include orphaned sidecars');
+    assert.ok(!exportedKeys.some((k) => k.toLowerCase().includes('player_key.txt')), 'Export ZIP must NEVER include player_key.txt');
+
+    const reImportForm = new FormData();
+    reImportForm.append('file', new Blob([new Uint8Array(exportBuf)]), 'colony_export.zip');
+    const reImportRes = await fetch(`${baseUrl}/api/saves/import`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+      body: reImportForm,
+    });
+    assert.equal(reImportRes.status, 201);
+    const reImported = (await reImportRes.json()) as { save: { id: string }; checkpointCount: number };
+    assert.equal(reImported.checkpointCount, 3);
+    const reBks = panel.saveLibrary.listBackups(reImported.save.id);
+    const reAuto = reBks.find((b) => b.fileName === cpAutoName);
+    assert.equal(reAuto?.worlds?.[0]?.worldName, '泰拉', 'Re-imported ZIP must preserve binary .sav.timeline.bin');
+    assert.equal(reAuto?.barrier?.checkpointId, 'CP105', 'Re-imported ZIP must preserve .sav.barrier.json');
+
+    // 5) Restore from cpPresl copies paired sidecars onto active save & strips stale active .sav.bak
+    const restored = await panel.saveLibrary.restoreBackup(saveId, preslItem.relPath);
+    assert.equal(restored.meta.cycle, 1103);
+    assert.equal(fs.existsSync(`${activeAbs}.timeline.bin`), true, 'Restore must copy paired .sav.timeline.bin');
+    assert.equal(fs.existsSync(activeAbs.replace(/\.sav$/, '.barrier.json')), true, 'Restore must copy paired .barrier.json');
+    assert.equal(fs.existsSync(`${activeAbs}.bak`), false, 'Restore must remove stale .sav.bak not belonging to restored checkpoint');
+    const preRestoreDir = path.dirname(panel.saveLibrary.resolveSafeDownloadPath(saveId, restored.safetyBackup.relPath));
+    assert.equal(fs.existsSync(path.join(preRestoreDir, '至冬.sav.bak')), true, 'Safety pre_restore backup must preserve previous .sav.bak');
+
+    // 6) Prune checkpoints: protectBarrierCheckpoints=true preserves barrier checkpoint past cap;
+    //    default prune removes excess checkpoints + ALL their sidecars + sweeps stray orphans
+    const protectedPrune = panel.saveLibrary.pruneCheckpoints(saveId, {
+      maxAuto: 1,
+      maxManual: 8,
+      maxPreReload: 4,
+      protectBarrierCheckpoints: true,
+    });
+    assert.deepEqual(protectedPrune.prunedSaves, [], 'Barrier checkpoint must be retained when protectBarrierCheckpoints=true');
+    assert.equal(fs.existsSync(path.join(cpDir, cpAutoOldName)), true);
+
+    const pruneRes = panel.saveLibrary.pruneCheckpoints(saveId, { maxAuto: 1, maxManual: 8, maxPreReload: 4 });
+    assert.deepEqual(pruneRes.prunedSaves, [cpAutoOldName]);
+    assert.equal(fs.existsSync(path.join(cpDir, cpAutoOldName)), false);
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoOldName}.timeline.bin`)), false);
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoOldName}.barrier.json`)), false);
+    assert.equal(fs.existsSync(path.join(cpDir, 'stray_orphan.sav.barrier.json')), false);
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.timeline.bin`)), true);
+
+    // 6b) renameSaveFile moves .sav + all paired sidecars and updates meta.activeSaveRelPath
+    const renamedActive = panel.saveLibrary.renameSaveFile(saveId, imported.save.activeSaveRelPath, '至冬_重命名.sav');
+    assert.ok(renamedActive.newRelPath.endsWith('/至冬_重命名.sav'));
+    assert.equal(panel.saveLibrary.getSaveMeta(saveId)?.activeSaveRelPath, renamedActive.newRelPath);
+    assert.equal(fs.existsSync(path.join(colonyDir, '至冬_重命名.sav.timeline.bin')), true);
+    assert.equal(fs.existsSync(path.join(colonyDir, '至冬_重命名.barrier.json')), true);
+    assert.equal(fs.existsSync(`${activeAbs}.timeline.bin`), false, 'Old path must have zero orphaned sidecars after rename');
+    // Rename back to original filename for remaining assertions
+    panel.saveLibrary.renameSaveFile(saveId, renamedActive.newRelPath, '至冬.sav');
+    assert.equal(fs.existsSync(`${activeAbs}.timeline.bin`), true);
+
+    // 6c) Single local .sav file import preserves paired sidecars next to the file
+    const singleSavDir = path.join(tmpDir, 'single_sav_import');
+    fs.mkdirSync(singleSavDir, { recursive: true });
+    const singleSavPath = path.join(singleSavDir, 'SoloColony.sav');
+    fs.writeFileSync(singleSavPath, buildSyntheticOniSaveBuffer({ baseName: 'SoloColony', numberOfCycles: 55, numberOfDuplicants: 6 }));
+    fs.writeFileSync(`${singleSavPath}.timeline.bin`, autoBin);
+    fs.writeFileSync(`${singleSavPath}.barrier.json`, JSON.stringify({ version: 1, checkpointId: 'SOLO1' }));
+    fs.writeFileSync(`${singleSavPath}.bak`, 'SOLO_BAK');
+    const soloImported = await panel.saveLibrary.importSaveFromLocalPath(singleSavPath);
+    const soloActiveAbs = panel.saveLibrary.getActiveSaveAbsolutePath(soloImported.save);
+    assert.equal(fs.existsSync(`${soloActiveAbs}.timeline.bin`), true);
+    assert.equal(fs.existsSync(`${soloActiveAbs}.barrier.json`), true);
+    assert.equal(fs.existsSync(`${soloActiveAbs}.bak`), true);
+
+    // 7) DELETE /api/saves/:id/backups deletes checkpoint + ALL paired sidecars
+    const delRes = await fetch(`${baseUrl}/api/saves/${saveId}/backups?file=${encodeURIComponent(autoItem.relPath)}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(fs.existsSync(path.join(cpDir, cpAutoName)), false);
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.timeline.bin`)), false);
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.barrier.json`)), false);
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.bak`)), false);
+
+    // 8) syncLiveSaveIntoLibrary preserves .sav.timeline.bin, .sav.barrier.json, .sav.bak & UniverseLedger/
+    const liveDir = path.join(tmpDir, 'live_sync_src');
+    fs.mkdirSync(path.join(liveDir, 'oni_together_checkpoints'), { recursive: true });
+    fs.mkdirSync(path.join(liveDir, 'UniverseLedger'), { recursive: true });
+    const liveSav = path.join(liveDir, '至冬.sav');
+    fs.writeFileSync(liveSav, activeBuf);
+    fs.writeFileSync(`${liveSav}.bak`, activeBuf);
+    fs.writeFileSync(path.join(liveDir, 'oni_together_checkpoints', cpAutoName), cpAutoBuf);
+    fs.writeFileSync(path.join(liveDir, 'oni_together_checkpoints', `${cpAutoName}.timeline.bin`), autoBin);
+    fs.writeFileSync(path.join(liveDir, 'oni_together_checkpoints', `${cpAutoName}.barrier.json`), JSON.stringify({ version: 1, checkpointId: 'LIVE1' }));
+    fs.writeFileSync(path.join(liveDir, 'oni_together_checkpoints', 'live_orphan.sav.timeline.bin'), autoBin);
+    fs.writeFileSync(path.join(liveDir, 'UniverseLedger', 'events.jsonl'), '{"seq":99}\n');
+
+    const didSync = await panel.saveLibrary.syncLiveSaveIntoLibrary(saveId, liveSav);
+    assert.equal(didSync, true);
+    assert.equal(fs.existsSync(`${activeAbs}.bak`), true);
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.timeline.bin`)), true);
+    assert.equal(fs.existsSync(path.join(cpDir, `${cpAutoName}.barrier.json`)), true);
+    assert.equal(fs.existsSync(path.join(cpDir, 'live_orphan.sav.timeline.bin')), false);
+    assert.match(fs.readFileSync(path.join(colonyDir, 'UniverseLedger', 'events.jsonl'), 'utf8'), /"seq":99/);
+
+    // 9) External engine guard (A-27 part 2, NO bridgeBaseUrlOverride!)
+    // Case A: External engine running a different save -> startSave without switchIfRunning rejects with 409, spawnCount=0!
+    extBridgeUp = true;
+    extState = 'running';
+    extActiveSavePath = path.join(tmpDir, 'other_colony', 'Other.sav');
+    await assert.rejects(
+      () => panel.supervisor.startSave(saveId, { switchIfRunning: false }),
+      (err: unknown) => err instanceof ConflictError,
+    );
+    assert.equal(spawnCount, 0, 'Must NEVER spawn duplicate engine when external engine is running another save');
+
+    // Case B: External engine running -> ensureStandbyEngine(requireMainMenu: true) rejects with ConflictError, spawnCount=0!
+    await assert.rejects(
+      () => panel.supervisor.ensureStandbyEngine(500, { requireMainMenu: true }),
+      (err: unknown) => err instanceof ConflictError,
+    );
+    assert.equal(spawnCount, 0, 'ensureStandbyEngine must NEVER spawn duplicate engine when external engine is busy');
+
+    // Case C: External engine running THIS EXACT save -> startSave attaches without spawning!
+    extActiveSavePath = activeAbs;
+    const attached = await panel.supervisor.startSave(saveId, { switchIfRunning: false });
+    assert.equal(attached.mode, 'running');
+    assert.equal(attached.activeSaveId, saveId);
+    assert.equal(spawnCount, 0, 'Attaching to already-running external engine on same save must not spawn');
+
+    // Stop attached external engine cleanly via /stop
+    await panel.supervisor.stopActiveServer('test-stop-ext');
+    assert.ok(extCommands.includes('/stop'));
+    assert.equal(panel.supervisor.getStatus().mode, 'stopped');
+
+    // Case D: External engine sitting at main_menu -> startSave delegates via bridge.saveLoad without spawning!
+    extBridgeUp = true;
+    extState = 'main_menu';
+    extActiveSavePath = '';
+    const loadedViaBridge = await panel.supervisor.startSave(saveId, { switchIfRunning: false });
+    assert.equal(spawnCount, 0, 'External main_menu engine must load save via bridge instead of double-spawning');
+    assert.equal(extSaveLoads.length, 1);
+    assert.equal(path.resolve(extSaveLoads[0]).toLowerCase(), path.resolve(activeAbs).toLowerCase());
+    assert.equal(loadedViaBridge.activeSaveId, saveId);
+    await panel.supervisor.stopActiveServer('test-stop-main-menu');
+
+    // Case E: External engine running different save + switchIfRunning=true -> stops external first, then spawns ONCE!
+    extBridgeUp = true;
+    extState = 'running';
+    extActiveSavePath = path.join(tmpDir, 'other_colony', 'Other.sav');
+    const switched = await panel.supervisor.startSave(saveId, { switchIfRunning: true });
+    assert.equal(spawnCount, 1, 'switchIfRunning must stop external engine first, then launch exactly one child');
+    assert.equal(switched.activeSaveId, saveId);
+
+    // 10) Verify ALL JSON files written by the panel (disk + diagnostics.zip) contain ZERO UTF-8 BOM!
+    savePanelConfig(panel.configPath, panel.getConfig());
+    const jsonFilesToVerify = [
+      panel.configPath,
+      panel.saveLibrary.getMetaPath(saveId),
+      path.join(runHome, 'dedicated_server.json'),
+      path.join(runHome, 'dedicated_server.panel.json'),
+    ];
+    for (const jf of jsonFilesToVerify) {
+      assert.equal(fs.existsSync(jf), true, `Expected JSON file to exist: ${jf}`);
+      assertNoUtf8Bom(jf);
+    }
+
+    const diagRes = await fetch(`${baseUrl}/api/saves/${saveId}/diagnostics.zip`, { headers: { Cookie: cookie } });
+    assert.equal(diagRes.status, 200);
+    const diagFiles = await listZipEntryNames(Buffer.from(await diagRes.arrayBuffer()));
+    for (const name of ['meta.json', 'latest_telemetry.json', 'events_recent.json']) {
+      const buf = diagFiles.get(name)!;
+      assert.ok(buf && buf.length > 0, `Expected ${name} in diagnostics.zip`);
+      const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+      assert.equal(hasBom, false, `diagnostics.zip/${name} MUST NOT contain UTF-8 BOM`);
+    }
   });
 });

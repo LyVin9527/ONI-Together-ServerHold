@@ -266,11 +266,72 @@ namespace ONI_Together.SharedUniverse
 			return false;
 		}
 
+		private static int TryGetOwnerHomeWorld(string playerKey)
+		{
+			if (string.IsNullOrEmpty(playerKey))
+				return -1;
+			if (!WorldImmigrationState.IsClientRoleNow())
+			{
+				var claims = SharedUniverseState.Instance?.Model.Claims;
+				if (claims != null && claims.TryGetHome(playerKey, out int home) && home >= 0)
+					return home;
+			}
+			else
+			{
+				var info = HomeClaimClient.State.Info;
+				if (info != null)
+				{
+					foreach (var h in info.Homes)
+					{
+						if (h.IsClaimed && string.Equals(h.OwnerKey, playerKey, StringComparison.Ordinal))
+							return h.WorldId;
+					}
+				}
+			}
+			var owned = GetOwnedWorldIds(playerKey);
+			return owned.Count > 0 ? owned[0] : -1;
+		}
+
+		private static string UnmannedRocketOwner(CraftModuleInterface link, int origin)
+		{
+			string originOwner = origin >= 0 ? PerPlayerOwnership.OwnerOfWorld(origin) : null;
+			if (!string.IsNullOrEmpty(originOwner))
+				return originOwner;
+			if (link == null || !link.TryGetComponent<RocketClusterDestinationSelector>(out var trip) || trip == null)
+				return null;
+			int launchCount = link.preferredLaunchPad?.Count ?? 0;
+			bool hasPrevPad = trip.m_prevLaunchPad?.Get() != null;
+			string fromOwner = FlyingInteriorRules.HasValidPreviousDestination(
+				launchCount, hasPrevPad, trip.m_prevDestination.r, trip.m_prevDestination.q)
+				? OwnerOfPlanetAt(trip.m_prevDestination)
+				: null;
+			string toOwner = OwnerOfPlanetAt(trip.GetDestination());
+			return FlyingInteriorRules.OwnerOf(new FlyingInterior(-1, fromOwner, toOwner, originOwner));
+		}
+
 		private static int WorldOfCraftInSpace(CraftModuleInterface link)
 		{
 			if (link == null) return -1;
 			if (link.TryGetComponent<WorldContainer>(out var cabin) && cabin != null) return cabin.id;
-			return FlyingInteriorRules.Origin(link.preferredLaunchPad?.Keys);
+			// Stage 2A B5: consult permanent RocketIdentityRecord first so unmanned RoboPilotModule rockets
+			// in space reliably follow their OwnerPlayerKey without relying on m_prevDestination heuristics.
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null)
+			{
+				int netId = ONI_Together.Rockets.RocketAssemblySync.NetIdOf(link.gameObject);
+				if (netId != 0 && auth.Model.TryGetRocketByNetId(netId, out var rec) && rec != null
+					&& UniverseAuthorityModel.ShouldSpaceRocketFollowOwnerPause(rec))
+				{
+					int authHome = TryGetOwnerHomeWorld(rec.OwnerPlayerKey);
+					if (authHome >= 0)
+						return authHome;
+				}
+			}
+			int origin = FlyingInteriorRules.Origin(link.preferredLaunchPad?.Keys);
+			string originOwner = origin >= 0 ? PerPlayerOwnership.OwnerOfWorld(origin) : null;
+			string owner = UnmannedRocketOwner(link, origin);
+			int ownerHome = !string.IsNullOrEmpty(owner) && string.IsNullOrEmpty(originOwner) ? TryGetOwnerHomeWorld(owner) : -1;
+			return FlyingInteriorRules.ResolveUnmannedCraftPauseWorld(origin, originOwner, owner, ownerHome);
 		}
 
 		internal static bool LaunchBlocked(Clustercraft craft)
@@ -334,7 +395,7 @@ namespace ONI_Together.SharedUniverse
 
 				// Non-Clustercraft ClusterTraveler hazards (e.g. Demolior / resource meteor) bind to destination asteroid;
 				// RailGunPayload & static POIs stay unpaused in space.
-				if (go.TryGetComponent<ClusterTraveler>(out var traveler) && go.GetComponent<RailGunPayload>() == null)
+				if (go.TryGetComponent<ClusterTraveler>(out var traveler) && go.GetSMI<RailGunPayload.StatesInstance>() == null)
 				{
 					int destWid = traveler.GetDestinationWorldID();
 					if (destWid >= 0 && destWid != ClusterManager.INVALID_WORLD_IDX)
@@ -636,6 +697,16 @@ namespace ONI_Together.SharedUniverse
 						result.Add(sec);
 				}
 			}
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null)
+			{
+				foreach (int coopWorld in auth.Model.GetOutpostWorldsForMember(playerKey))
+				{
+					var wc = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(coopWorld) : null;
+					if (wc != null && !wc.IsModuleInterior && !result.Contains(coopWorld))
+						result.Add(coopWorld);
+				}
+			}
 			result.Sort();
 			return result;
 		}
@@ -665,13 +736,24 @@ namespace ONI_Together.SharedUniverse
 				string authoritative = TryGetSecondaryOwner(world.id);
 				if (!string.IsNullOrEmpty(authoritative)) return authoritative;
 			}
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null && auth.Model.TryGetRocketByCabinWorldId(world.id, out var rec) && rec != null && !string.IsNullOrEmpty(rec.OwnerPlayerKey))
+				return rec.OwnerPlayerKey;
 			var link = world.GetComponent<CraftModuleInterface>();
+			bool flying = IsFlyingInterior(world);
 			int origin = FlyingInteriorRules.Origin(link != null ? link.preferredLaunchPad?.Keys : null,
-				IsFlyingInterior(world) ? -1 : world.ParentWorldId);
+				flying ? -1 : world.ParentWorldId);
 			string owner = origin >= 0 && origin != world.id ? PerPlayerOwnership.OwnerOfWorld(origin) : null;
 			if (!string.IsNullOrEmpty(owner) || !world.TryGetComponent<RocketClusterDestinationSelector>(out var trip))
 				return owner;
-			return FlyingInteriorRules.OwnerOf(new FlyingInterior(world.id, OwnerOfPlanetAt(trip.m_prevDestination), OwnerOfPlanetAt(trip.GetDestination())));
+			int launchCount = link != null && link.preferredLaunchPad != null ? link.preferredLaunchPad.Count : 0;
+			bool hasPrevPad = trip.m_prevLaunchPad?.Get() != null;
+			string fromOwner = FlyingInteriorRules.HasValidPreviousDestination(
+				launchCount, hasPrevPad, trip.m_prevDestination.r, trip.m_prevDestination.q)
+				? OwnerOfPlanetAt(trip.m_prevDestination)
+				: null;
+			string toOwner = flying ? OwnerOfPlanetAt(trip.GetDestination()) : null;
+			return FlyingInteriorRules.OwnerOf(new FlyingInterior(world.id, fromOwner, toOwner));
 		}
 
 		internal static void ForgetInterior(int id)
@@ -686,12 +768,16 @@ namespace ONI_Together.SharedUniverse
 			state.MarkDirty();
 		}
 
-		internal static void OnCabinFlightChanged(WorldContainer cabin, bool launching)
+		internal static void OnCabinFlightChanged(WorldContainer cabin, bool launching, int departureWorldId = -1)
 		{
 			var state = WorldTimelineState.Instance;
-			if (cabin == null || state == null) return;
+			if (cabin == null || state == null || !MultiplayerSession.IsHost) return;
 			if (!launching)
 			{
+				int destWorld = cabin.ParentWorldId >= 0 && cabin.ParentWorldId != cabin.id && cabin.ParentWorldId != ClusterManager.INVALID_WORLD_IDX
+					? cabin.ParentWorldId : -1;
+				UniverseAuthorityStateV1.Instance?.OnRocketLanded(cabin.GetComponent<Clustercraft>(), destWorld);
+				WorldClockService.ResetBaselines(cabin.id);
 				if (state.Model.IsWorldPaused(cabin.id) && GameClock.Instance != null
 					&& state.Model.ResumeWorld(cabin.id, WorldPauseReason.Player | WorldPauseReason.Host | WorldPauseReason.Offline,
 						GameClock.Instance.GetTimeAsDouble(), out double shift))
@@ -702,11 +788,23 @@ namespace ONI_Together.SharedUniverse
 				ForgetInterior(cabin.id);
 				return;
 			}
-			if (!state.IsEnabled || !MultiplayerSession.IsHost) return;
-			string owner = RocketOwner(cabin);
-			foreach (int id in GetOwnedWorldIds(owner))
+			if (!state.IsEnabled) return;
+			// A-05: on launch, check ONLY the departure world's pause state (never every planet the owner holds,
+			// or launching from a running home while a secondary asteroid is paused immediately freezes the rocket).
+			int depWorld = departureWorldId;
+			if ((depWorld < 0 || depWorld == cabin.id) && cabin.TryGetComponent<RocketClusterDestinationSelector>(out var trip))
 			{
-				if (!state.Model.IsWorldPaused(id)) continue;
+				var prevPad = trip.m_prevLaunchPad?.Get();
+				if (prevPad != null)
+					depWorld = prevPad.GetMyWorldId();
+				else if (trip.PreviousDestination != AxialI.ZERO && ClusterGrid.Instance != null)
+					depWorld = ClusterUtil.GetAsteroidWorldIdAtLocation(trip.PreviousDestination);
+			}
+			// Stage 2A FlightClock(RA): seed from departure planet ActiveSeconds + Class B ResetBaselines ONLY (zero Class C shift!).
+			UniverseAuthorityStateV1.Instance?.OnRocketLaunched(cabin.GetComponent<Clustercraft>(), depWorld);
+			WorldClockService.ResetBaselines(cabin.id);
+			if (depWorld >= 0 && depWorld != cabin.id && state.Model.IsWorldPaused(depWorld))
+			{
 				ApplySingleWorldPauseHost(state.Model, cabin.id, true, WorldPauseReason.Player, GameClock.Instance.GetTime());
 				AfterHostPauseMutation(state, state.Model);
 				return;
@@ -1045,14 +1143,16 @@ namespace ONI_Together.SharedUniverse
 
 			float deltaF = (float)deltaSeconds;
 			float deltaCycles = (float)(deltaSeconds / WorldTimelineModel.SecondsPerCycle);
-			int shiftedSuits = 0, shiftedGeysers = 0, shiftedCritters = 0, shiftedDupes = 0, shiftedScheduler = 0, shiftedLiveScheduler = 0, resumedSuspendedScheduler = 0, shiftedSeasons = 0;
+			int shiftedSuits = 0, shiftedGeysers = 0, shiftedCritters = 0, shiftedDupes = 0, shiftedOps = 0, shiftedScheduler = 0, shiftedLiveScheduler = 0, resumedSuspendedScheduler = 0, shiftedSeasons = 0;
 
 			if (doPersisted)
 			{
 				try
 				{
-					// 1. Durability (Atmo/Jet/Lead Suits, Masks): walk LiveMinionIdentities on targetWorlds (incl. docked interiors)
-					//    and check Durability.isEquipped — worn Equippables live at (0,0,0) under MinionAssignablesProxy!
+					// 1. Durability (Atmo/Jet/Lead Suits, Masks): walk LiveMinionIdentities AND MinionStorages on targetWorlds
+					//    (incl. docked interiors) and check Durability.isEquipped — worn Equippables live at (0,0,0) under
+					//    MinionAssignablesProxy! Stored minions in cryotanks/landers/escape pods keep their worn suits
+					//    equipped on StoredMinionIdentity.assignableProxy and would otherwise decay on unfreeze/rollback.
 					//    Host is the single authority for Durability.TimeEquipped (pushed via SuitTankSyncPacket); skip on clients
 					//    to prevent transient double-shifting when a save-flush packet races with SuitTankSyncPacket.
 					if (!MultiplayerSession.IsClient)
@@ -1068,6 +1168,39 @@ namespace ONI_Together.SharedUniverse
 								if (mi == null)
 									continue;
 								var eq = mi.GetEquipment();
+								if (eq?.Slots == null)
+									continue;
+								for (int s = 0; s < eq.Slots.Count; s++)
+								{
+									var assignable = eq.Slots[s]?.assignable;
+									if (assignable != null && assignable.TryGetComponent<Durability>(out var durable) && durable.isEquipped)
+									{
+										durable.TimeEquipped += deltaCycles;
+										shiftedSuits++;
+									}
+								}
+							}
+						}
+
+						var minionStorages = global::Components.MinionStorages.Items;
+						for (int i = 0; i < minionStorages.Count; i++)
+						{
+							var storage = minionStorages[i];
+							if (storage == null)
+								continue;
+							int sw = TryResolveGameObjectWorldId(storage.gameObject);
+							if (!targetWorlds.Contains(sw))
+								continue;
+							var storedInfos = storage.GetStoredMinionInfo();
+							if (storedInfos == null)
+								continue;
+							for (int j = 0; j < storedInfos.Count; j++)
+							{
+								var kpid = storedInfos[j].serializedMinion != null ? storedInfos[j].serializedMinion.Get() : null;
+								if (kpid == null || !kpid.TryGetComponent<StoredMinionIdentity>(out var stored) || stored == null)
+									continue;
+								var proxy = stored.assignableProxy != null ? stored.assignableProxy.Get() : null;
+								var eq = proxy != null ? proxy.GetComponent<Equipment>() : null;
 								if (eq?.Slots == null)
 									continue;
 								for (int s = 0; s < eq.Slots.Count; s++)
@@ -1224,6 +1357,31 @@ namespace ONI_Together.SharedUniverse
 				}
 				catch (Exception ex) { DebugConsole.LogWarning($"[WorldTimeline] Sticker shift error on w{worldId}: {ex.Message}"); }
 
+				try
+				{
+					// Operational uptime timestamps (activeStartTime & inactiveStartTime) are anchored to global
+					// GameClock.GetTime(); shift both on unfreeze & rollback so intra-cycle pauses and single-world
+					// rollbacks never corrupt GetCurrentCycleUptime().
+					float maxNow = GameClock.Instance != null ? GameClock.Instance.GetTime() : float.PositiveInfinity;
+					var buildings = global::Components.BuildingCompletes.Items;
+					for (int i = 0; i < buildings.Count; i++)
+					{
+						var bc = buildings[i];
+						if (bc == null)
+							continue;
+						int bw = TryResolveGameObjectWorldId(bc.gameObject);
+						if (!targetWorlds.Contains(bw))
+							continue;
+						if (bc.TryGetComponent<Operational>(out var op) && op != null)
+						{
+							op.activeStartTime = WorldTimelineShiftRules.ShiftOperationalTimestamp(op.activeStartTime, deltaF, maxNow);
+							op.inactiveStartTime = WorldTimelineShiftRules.ShiftOperationalTimestamp(op.inactiveStartTime, deltaF, maxNow);
+							shiftedOps++;
+						}
+					}
+				}
+				catch (Exception ex) { DebugConsole.LogWarning($"[WorldTimeline] Operational shift error on w{worldId}: {ex.Message}"); }
+
 				if (!isRollback)
 				{
 					try
@@ -1274,6 +1432,20 @@ namespace ONI_Together.SharedUniverse
 									{
 										shower.ArrivalTime += deltaF;
 										shiftedSeasons++;
+									}
+									// ClusterMapResourceMeteor also freezes with its destination world; shift ArrivalTime
+									// (never Speed, which stays constant over the paused interval).
+									var resourceMeteor = entity.GetSMI<ClusterMapResourceMeteor.Instance>();
+									if (resourceMeteor != null)
+									{
+										int destWid = entity.TryGetComponent<ClusterTraveler>(out var rt)
+											? rt.GetDestinationWorldID()
+											: ClusterUtil.GetAsteroidWorldIdAtLocation(resourceMeteor.Destination);
+										if (destWid == worldId)
+										{
+											resourceMeteor.ArrivalTime += deltaF;
+											shiftedSeasons++;
+										}
 									}
 								}
 							}
@@ -1360,7 +1532,7 @@ namespace ONI_Together.SharedUniverse
 				catch (Exception ex) { DebugConsole.LogWarning($"[WorldTimeline] Scheduler shift error on w{worldId}: {ex.Message}"); }
 			}
 
-			DebugConsole.Log($"[WorldTimeline] Shifted w{worldId} timestamps (persisted={doPersisted}:+{deltaSeconds:F1}s, sched={doScheduler}:+{schedDelta:F1}s, rollback={isRollback}; suits={shiftedSuits}, geysers={shiftedGeysers}, critters={shiftedCritters}, dupes={shiftedDupes}, schedEntries={shiftedScheduler}[live={shiftedLiveScheduler},susp={resumedSuspendedScheduler}], seasons={shiftedSeasons}).");
+			DebugConsole.Log($"[WorldTimeline] Shifted w{worldId} timestamps (persisted={doPersisted}:+{deltaSeconds:F1}s, sched={doScheduler}:+{schedDelta:F1}s, rollback={isRollback}; suits={shiftedSuits}, geysers={shiftedGeysers}, critters={shiftedCritters}, dupes={shiftedDupes}, ops={shiftedOps}, schedEntries={shiftedScheduler}[live={shiftedLiveScheduler},susp={resumedSuspendedScheduler}], seasons={shiftedSeasons}).");
 		}
 
 		// ---- High-level User / Network / Offline Actions ---------------------------------------------------
@@ -1543,28 +1715,89 @@ namespace ONI_Together.SharedUniverse
 						return $"claim refused: {reason}";
 					}
 					PerPlayerOwnership.NotifyOwnershipChanged();
+					UniverseAuthorityStateV1.Instance?.Model.ClaimExclusiveOutpost(worldId, requesterKey, out _, UniverseAuthorityModel.WorldKeyFor(worldId));
+					UniverseAuthorityNetworkBridge.SyncSingleOutpostFromAuthority(worldId);
+					UniverseAuthorityNetworkBridge.BroadcastOutpostUpdate(worldId, WireOutpostMembershipOp.SnapshotSync);
+					UniverseAuthorityNetworkBridge.OnWorldTopologyOrOwnershipChanged($"分星 w{worldId} 认领状态变更");
 					state.BroadcastNow();
 					WorldTimelineUi.MarkDirty();
 					DebugConsole.Log($"[WorldTimeline] Secondary world claimed: w{worldId} ({PodMailState.WorldName(worldId)}) by={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)}");
 					OxySyncChat.AddSystemMessage($"{requesterName} 认领了分星 {PodMailState.WorldName(worldId)}。");
+					UniverseLedgerService.OnSecondaryClaimed(worldId, requesterKey);
 					return $"claimed secondary w{worldId}";
 				}
 				case WorldPauseOpKind.ReleaseSecondary:
 				{
-					// Releasing a claim also resumes the world. Check before changing either.
+					// Releasing a claim also resumes the world and any associated paused flying interiors.
+					// Wake/resume associated flying interiors BEFORE removing SecondaryClaims so RocketOwner
+					// still resolves the releasing owner (otherwise C-origin paused rockets are orphaned frozen!).
 					if (LiveWorldSwapService.IsWorldLockedForSwap(worldId))
 					{
 						SendToast(requesterConnId, "星球回档正在同步，请稍后再放弃此分星。");
 						return $"swap syncing w{worldId}";
 					}
-					if (!model.SecondaryClaims.Release(requesterKey, worldId, isHost, out _))
+
+					// Stage 2A (#106 fix 5): When a member leaves a CoOpOutpost while other member(s) remain,
+					// transfer SecondaryClaims to the new PrimaryOwnerKey instead of dropping the world to unclaimed!
+					var releaseAuth = UniverseAuthorityStateV1.Instance;
+					if (releaseAuth != null && releaseAuth.Model.TryGetOutpost(worldId, out var coopRec) && coopRec != null && coopRec.Mode == OutpostMode.CoOpOutpost)
+					{
+						if (!releaseAuth.Model.LeaveOutpost(worldId, requesterKey, isHost, out string leaveReason))
+						{
+							if (_opRefusalLogLimiter.ShouldEmit((requesterConnId, op, worldId), MonotonicClock.Seconds, 5.0, out int sup))
+								DebugConsole.Log($"[WorldTimeline] CoOp outpost leave refused: actor={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)} w{worldId} reason={leaveReason}{DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(sup)}");
+							SendToast(requesterConnId, $"无法退出共管哨站：{leaveReason}");
+							return "release refused";
+						}
+						if (coopRec.Mode != OutpostMode.PublicFrontier && !string.IsNullOrEmpty(coopRec.PrimaryOwnerKey))
+						{
+							model.SecondaryClaims.SetDirect(worldId, coopRec.PrimaryOwnerKey);
+							if (!coopRec.IsPaused && model.IsWorldPaused(worldId)
+								&& ApplySingleWorldPauseHost(model, worldId, targetPaused: false, WorldPauseReason.Player, now))
+							{
+								AfterHostPauseMutation(state, model);
+							}
+							PerPlayerOwnership.NotifyOwnershipChanged();
+							UniverseAuthorityNetworkBridge.SyncSingleOutpostFromAuthority(worldId);
+							UniverseAuthorityNetworkBridge.BroadcastOutpostUpdate(worldId, WireOutpostMembershipOp.LeaveOutpost);
+							UniverseAuthorityNetworkBridge.OnWorldTopologyOrOwnershipChanged($"共管哨站 w{worldId} 成员变更");
+							state.BroadcastNow();
+							WorldTimelineUi.MarkDirty();
+							string wName = PodMailState.WorldName(worldId);
+							DebugConsole.Log($"[WorldTimeline] CoOpOutpost member left: w{worldId} ({wName}) by={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)} newPrimary={PlayerKey.Abbreviate(coopRec.PrimaryOwnerKey)} mode={coopRec.Mode}");
+							OxySyncChat.AddSystemMessage($"{requesterName} 退出了共管哨站 {wName}，由剩余成员继续管理。");
+							UniverseLedgerService.OnSecondaryReleased(worldId, requesterKey);
+							return $"left coop outpost w{worldId}";
+						}
+					}
+
+					string previousOwner = PerPlayerOwnership.OwnerOfWorld(worldId);
+					int resumedInteriors = 0;
+					bool released = FlyingInteriorRules.ExecuteSecondaryRelease(
+						model.SecondaryClaims,
+						requesterKey,
+						worldId,
+						isHost,
+						CollectFlyingInteriors,
+						interiorId =>
+						{
+							if (model.IsWorldPaused(interiorId)
+								&& ApplySingleWorldPauseHost(model, interiorId, targetPaused: false, WorldPauseReason.Offline, now))
+							{
+								resumedInteriors++;
+								DebugConsole.Log($"[WorldTimeline] Rocket interior w{interiorId} ({PodMailState.WorldName(interiorId)}) resumed before releasing secondary w{worldId}.");
+							}
+						},
+						out _,
+						out _);
+					if (!released)
 					{
 						if (_opRefusalLogLimiter.ShouldEmit((requesterConnId, op, worldId), MonotonicClock.Seconds, 5.0, out int sup))
 							DebugConsole.Log($"[WorldTimeline] Secondary release refused: actor={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)} w{worldId} reason=not_owner{DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(sup)}");
 						SendToast(requesterConnId, "无法放弃此分星（非你所有）。");
 						return "release refused";
 					}
-					// If it was paused, unfreeze it cleanly when released.
+					// If the secondary world itself was paused, unfreeze it cleanly when released.
 					bool unfrozen = false;
 					if (model.ResumeWorld(worldId, WorldPauseReason.Player | WorldPauseReason.Offline | WorldPauseReason.Host, now, out double shift))
 					{
@@ -1574,15 +1807,24 @@ namespace ONI_Together.SharedUniverse
 						ApplyTimeShiftToWorld(worldId, shift);
 						ONI_Together.Networking.Synchronization.CellDeltaSyncer.OnWorldUnfrozen(worldId);
 						PodMailState.Instance?.DeliverDue("world released");
-						ResumeInteriorsOf(model, worldId, requesterKey, now);
+					}
+					if (unfrozen || resumedInteriors > 0)
+					{
+						RebuildFastLookupFromModel(model, true);
+						SyncNativeConduitFreezeState();
 						SyncAutoGlobalPauseWhenAllWorldsFrozen(model);
 						GameSpeedSyncer.ReevaluateDedicatedSpeed();
 					}
 					PerPlayerOwnership.NotifyOwnershipChanged();
+					UniverseAuthorityStateV1.Instance?.Model.LeaveOutpost(worldId, requesterKey, isHost, out _);
+					OutpostCoOpService.HostRemoveWorld(worldId);
+					UniverseAuthorityNetworkBridge.BroadcastOutpostUpdate(worldId, WireOutpostMembershipOp.LeaveOutpost);
+					UniverseAuthorityNetworkBridge.OnWorldTopologyOrOwnershipChanged($"分星 w{worldId} 已放弃");
 					state.BroadcastNow();
 					WorldTimelineUi.MarkDirty();
-					DebugConsole.Log($"[WorldTimeline] Secondary world released: w{worldId} ({PodMailState.WorldName(worldId)}) by={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)} unfrozen={unfrozen}");
+					DebugConsole.Log($"[WorldTimeline] Secondary world released: w{worldId} ({PodMailState.WorldName(worldId)}) by={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)} unfrozen={unfrozen} resumedInteriors={resumedInteriors}");
 					OxySyncChat.AddSystemMessage($"{requesterName} 放弃了分星 {PodMailState.WorldName(worldId)}。");
+					UniverseLedgerService.OnSecondaryReleased(worldId, !string.IsNullOrEmpty(previousOwner) ? previousOwner : requesterKey);
 					return $"released secondary w{worldId}";
 				}
 				case WorldPauseOpKind.PauseAllMine:
@@ -1602,14 +1844,41 @@ namespace ONI_Together.SharedUniverse
 					owned.AddRange(FlyingInteriorRules.PauseWith(requesterKey, CollectFlyingInteriors()));
 					int changed = 0;
 					int blockedSwap = 0;
+					int blockedHostLock = 0;
+					var batchAuth = UniverseAuthorityStateV1.Instance;
 					for (int i = 0; i < owned.Count; i++)
 					{
-						if (!doPause && LiveWorldSwapService.IsWorldLockedForSwap(owned[i]))
+						int targetWid = owned[i];
+						if (!doPause && LiveWorldSwapService.IsWorldLockedForSwap(targetWid))
 						{
 							blockedSwap++;
 							continue;
 						}
-						if (ApplySingleWorldPauseHost(model, owned[i], doPause, isHost ? WorldPauseReason.Host : WorldPauseReason.Player, now))
+						var flagForWorld = isHost ? WorldPauseReason.Host : WorldPauseReason.Player;
+						if (batchAuth != null && batchAuth.Model.TryGetOutpost(targetWid, out var batchOutpost) && batchOutpost != null && batchOutpost.Mode != OutpostMode.PublicFrontier)
+						{
+							if (doPause)
+							{
+								if (isHost && !UniverseAuthorityModel.IsOutpostMember(batchOutpost, requesterKey))
+									batchAuth.Model.SetLockFlag(targetWid, PauseReasons.HostLock, true);
+								else
+								{
+									batchAuth.Model.ApplyManualPause(targetWid, requesterKey, isHost, System.DateTime.UtcNow.Ticks, out _);
+									flagForWorld = WorldPauseReason.Player;
+								}
+							}
+							else
+							{
+								if (!batchAuth.Model.ApplyManualResume(targetWid, requesterKey, isHost, out _))
+								{
+									blockedHostLock++;
+									continue;
+								}
+								if (batchOutpost.IsPaused)
+									continue;
+							}
+						}
+						if (ApplySingleWorldPauseHost(model, targetWid, doPause, flagForWorld, now))
 							changed++;
 					}
 					AfterHostPauseMutation(state, model);
@@ -1617,9 +1886,11 @@ namespace ONI_Together.SharedUniverse
 						DebugConsole.Log($"[WorldTimeline] Batch transition op={op} by={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)} changed={changed}/{owned.Count} worlds=[{string.Join(",", owned)}] autoGlobal={_autoGlobalPauseFromAllWorlds}");
 					if (blockedSwap > 0)
 						SendToast(requesterConnId, $"有 {blockedSwap} 颗星球正在热回档同步中，完成后再按空格恢复运行。");
+					else if (blockedHostLock > 0)
+						SendToast(requesterConnId, $"有 {blockedHostLock} 颗共管哨站正由房主锁定暂停，无法批量恢复。");
 					else
 						SendToast(requesterConnId, doPause ? $"已暂停你的全部 {planetCount} 颗星球。" : $"已恢复你的全部 {planetCount} 颗星球。");
-					return $"{op} changed={changed}/{owned.Count} blockedSwap={blockedSwap}";
+					return $"{op} changed={changed}/{owned.Count} blockedSwap={blockedSwap} blockedHostLock={blockedHostLock}";
 				}
 				case WorldPauseOpKind.ToggleWorld:
 				case WorldPauseOpKind.PauseWorld:
@@ -1627,11 +1898,14 @@ namespace ONI_Together.SharedUniverse
 				{
 					int resolvedWorld = PerPlayerOwnership.HomeWorldOf(worldId);
 					string owner = PerPlayerOwnership.OwnerOfWorld(resolvedWorld);
-					if (!WorldTimelineModel.CanControlWorldPause(requesterKey, owner, isHost))
+					var auth = UniverseAuthorityStateV1.Instance;
+					bool canControl = WorldTimelineModel.CanControlWorldPause(requesterKey, owner, isHost)
+						|| (auth != null && auth.Model.CanControlOutpostPause(resolvedWorld, requesterKey, isHost));
+					if (!canControl)
 					{
 						if (_opRefusalLogLimiter.ShouldEmit((requesterConnId, op, resolvedWorld), MonotonicClock.Seconds, 5.0, out int sup))
 							DebugConsole.Log($"[WorldTimeline] Pause op refused: actor={DedicatedDiagnostics.FormatActor(requesterConnId, requesterName, requesterKey)} op={op} w{resolvedWorld} owner={(string.IsNullOrEmpty(owner) ? "unowned" : PlayerKey.Abbreviate(owner))} reason=not_owner{DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(sup)}");
-						SendToast(requesterConnId, "只能暂停/恢复自己所属的星球。");
+						SendToast(requesterConnId, "只能暂停/恢复自己所属或共管的星球。");
 						return $"forbidden w{resolvedWorld}";
 					}
 					bool currentlyPaused = model.IsWorldPaused(resolvedWorld);
@@ -1644,6 +1918,32 @@ namespace ONI_Together.SharedUniverse
 					var reasonFlag = isHost && !string.Equals(requesterKey, owner, StringComparison.Ordinal)
 						? WorldPauseReason.Host
 						: WorldPauseReason.Player;
+					if (auth != null && auth.Model.TryGetOutpost(resolvedWorld, out var outpost) && outpost != null && outpost.Mode != OutpostMode.PublicFrontier)
+					{
+						if (targetPaused)
+						{
+							if (reasonFlag == WorldPauseReason.Host && !UniverseAuthorityModel.IsOutpostMember(outpost, requesterKey))
+								auth.Model.SetLockFlag(resolvedWorld, PauseReasons.HostLock, true);
+							else
+							{
+								auth.Model.ApplyManualPause(resolvedWorld, requesterKey, isHost, System.DateTime.UtcNow.Ticks, out _);
+								reasonFlag = WorldPauseReason.Player;
+							}
+						}
+						else
+						{
+							if (!auth.Model.ApplyManualResume(resolvedWorld, requesterKey, isHost, out string authErr))
+							{
+								SendToast(requesterConnId, authErr);
+								return $"blocked w{resolvedWorld}";
+							}
+							if (outpost.IsPaused)
+							{
+								SendToast(requesterConnId, "该星球仍有其他锁定暂停条件未解除。");
+								return $"locked w{resolvedWorld}";
+							}
+						}
+					}
 					bool changed = ApplySingleWorldPauseHost(model, resolvedWorld, targetPaused, reasonFlag, now);
 					AfterHostPauseMutation(state, model);
 
@@ -1661,15 +1961,22 @@ namespace ONI_Together.SharedUniverse
 			}
 		}
 
+		private static bool IsCoOpOutpostWorld(int worldId)
+		{
+			var auth = UniverseAuthorityStateV1.Instance;
+			return auth != null && auth.Model.TryGetOutpost(worldId, out var rec) && rec != null && rec.Mode == OutpostMode.CoOpOutpost;
+		}
+
 		private static bool ApplySingleWorldPauseHost(WorldTimelineModel model, int worldId, bool targetPaused, WorldPauseReason flag, double now)
 		{
+			bool isCoOpOutpost = IsCoOpOutpostWorld(worldId);
 			if (targetPaused)
 			{
 				bool newlyPaused = model.PauseWorld(worldId, flag, now, now);
 				if (newlyPaused)
 				{
 					ONI_Together.Networking.Synchronization.CellDeltaSyncer.OnWorldFrozen(worldId);
-					if ((flag & WorldPauseReason.Offline) == 0)
+					if ((flag & WorldPauseReason.Offline) == 0 && !isCoOpOutpost)
 					{
 						var pausedWc = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
 						if (pausedWc == null || !pausedWc.IsModuleInterior)
@@ -1689,9 +1996,14 @@ namespace ONI_Together.SharedUniverse
 					ONI_Together.Networking.Synchronization.CellDeltaSyncer.OnWorldUnfrozen(worldId);
 					// Deliver any PodMail shipments that arrived while this world was frozen!
 					PodMailState.Instance?.DeliverDue("world resumed");
-					var resumed = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
-					if (resumed == null || !resumed.IsModuleInterior) // an interior wakes no others
-						ResumeInteriorsOf(model, worldId, PerPlayerOwnership.OwnerOfWorld(worldId), now);
+					// Stage 2A (#106 fix 2c): Never cascade CoOpOutpost resume to primary owner's flying rockets
+					// (otherwise teammate B resuming a CoOpOutpost would unfreeze offline player A's flying rocket!).
+					if (!isCoOpOutpost)
+					{
+						var resumed = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
+						if (resumed == null || !resumed.IsModuleInterior) // an interior wakes no others
+							ResumeInteriorsOf(model, worldId, PerPlayerOwnership.OwnerOfWorld(worldId), now);
+					}
 					return true;
 				}
 				return false;
@@ -1937,6 +2249,16 @@ namespace ONI_Together.SharedUniverse
 						claimedSecondaries.Add(kv.Key);
 				}
 			}
+
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null)
+			{
+				foreach (var kv in auth.Model.Outposts)
+				{
+					if (kv.Key >= 0 && kv.Value.Mode != OutpostMode.PublicFrontier && !claimedSecondaries.Contains(kv.Key))
+						claimedSecondaries.Add(kv.Key);
+				}
+			}
 		}
 
 		private static void ApplyDedicatedFrameRate(int targetFps, bool wakeSleep)
@@ -2069,6 +2391,77 @@ namespace ONI_Together.SharedUniverse
 		}
 
 		/// <summary>
+		/// Stage 2B hook for <see cref="OutpostCoOpService.ApplyOutpostManualPause"/>: sets or clears
+		/// Manual pause on a CoOpOutpost without cascading to offline owner's flying rockets and while preserving HostLock/SwapLock.
+		/// </summary>
+		internal static void ApplyCoOpOutpostPauseFromService(int worldId, bool paused, string actorKey)
+		{
+			var state = WorldTimelineState.Instance;
+			if (!MultiplayerSession.IsHost || state == null || !state.IsEnabled || worldId < 0)
+				return;
+			double now = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (paused)
+			{
+				auth?.Model.ApplyManualPause(worldId, actorKey, isHost: false, System.DateTime.UtcNow.Ticks, out _);
+				if (ApplySingleWorldPauseHost(state.Model, worldId, targetPaused: true, WorldPauseReason.Player, now))
+					AfterHostPauseMutation(state, state.Model);
+			}
+			else
+			{
+				if (LiveWorldSwapService.IsWorldLockedForSwap(worldId))
+					return;
+				if (auth != null && auth.Model.TryGetOutpost(worldId, out var rec) && rec != null)
+				{
+					rec.PauseFlags &= ~PauseReasons.Manual;
+					rec.ManualPauseActorKey = string.Empty;
+					rec.ManualPauseLeaseExpiresUtcTicks = 0L;
+					if (rec.IsPaused)
+						return; // HostLock / SwapLock / AllMembersOffline still holds this world paused!
+				}
+				if (state.Model.IsWorldPaused(worldId)
+					&& ApplySingleWorldPauseHost(state.Model, worldId, targetPaused: false, WorldPauseReason.Player, now))
+				{
+					AfterHostPauseMutation(state, state.Model);
+				}
+			}
+		}
+
+		/// <summary>
+		/// Stage 2A B3: Called when 5-minute manual pause leases on one or more <c>CoOpOutpost</c> worlds expire.
+		/// Resumes any expired world that has no remaining pause flags (<c>AllMembersOffline</c>/<c>HostLock</c>/<c>SwapLock</c>).
+		/// </summary>
+		internal static void OnCoOpManualPauseLeasesExpired(List<int> expiredWorldIds)
+		{
+			var state = WorldTimelineState.Instance;
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (!MultiplayerSession.IsHost || state == null || !state.IsEnabled || expiredWorldIds == null || expiredWorldIds.Count == 0)
+				return;
+
+			double now = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
+			int resumed = 0;
+			for (int i = 0; i < expiredWorldIds.Count; i++)
+			{
+				int wid = expiredWorldIds[i];
+				if (LiveWorldSwapService.IsWorldLockedForSwap(wid))
+					continue;
+				if (auth != null && auth.Model.TryGetOutpost(wid, out var rec) && rec != null && rec.IsPaused)
+					continue;
+				if (state.Model.IsWorldPaused(wid)
+					&& ApplySingleWorldPauseHost(state.Model, wid, targetPaused: false, WorldPauseReason.Player, now))
+				{
+					resumed++;
+					string wName = PodMailState.WorldName(wid);
+					DebugConsole.Log($"[WorldTimeline] CoOpOutpost w{wid} ({wName}) manual pause lease expired; resumed.");
+					try { OxySyncChat.AddSystemMessage($"共管哨站「{wName}」的 5 分钟手动暂停租约已到期，已自动恢复运行。"); }
+					catch { }
+				}
+			}
+			if (resumed > 0)
+				AfterHostPauseMutation(state, state.Model);
+		}
+
+		/// <summary>
 		/// HOST: called when a remote player disconnects mid-game.
 		/// In Per-Planet Pause mode, freezes ONLY that player's owned planets instead of pausing the entire server!
 		/// Returns true if handled via per-planet offline freeze (so caller skips global PauseSimOnPlayerLeft).
@@ -2081,6 +2474,38 @@ namespace ONI_Together.SharedUniverse
 
 			string who = string.IsNullOrWhiteSpace(playerName) ? "玩家" : playerName.Trim();
 			var owned = GetOwnedWorldIds(playerKey);
+
+			// Stage 2A B3: CoOpOutpost stays running while ANY member remains online; if the disconnecting
+			// player held the 5-min manual pause lease while teammates are online, release that lease immediately!
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null)
+			{
+				var coopDelta = auth.OnPlayerDisconnectedHost(playerKey);
+				for (int i = owned.Count - 1; i >= 0; i--)
+				{
+					int wid = owned[i];
+					if (auth.Model.TryGetOutpost(wid, out var rec) && rec != null && rec.Mode == OutpostMode.CoOpOutpost
+						&& (rec.PauseFlags & PauseReasons.AllMembersOffline) == 0)
+					{
+						owned.RemoveAt(i);
+					}
+				}
+				if (coopDelta.ManualLeaseReleasedWorldIds.Count > 0)
+				{
+					double leaseNow = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0.0;
+					for (int i = 0; i < coopDelta.ManualLeaseReleasedWorldIds.Count; i++)
+					{
+						int wid = coopDelta.ManualLeaseReleasedWorldIds[i];
+						// Preserve HostLock / SwapLock / any remaining PauseReasons flag when releasing Manual lease!
+						if (auth.Model.TryGetOutpost(wid, out var rec) && rec != null && rec.IsPaused)
+							continue;
+						if (!LiveWorldSwapService.IsWorldLockedForSwap(wid) && state.Model.IsWorldPaused(wid))
+							ApplySingleWorldPauseHost(state.Model, wid, targetPaused: false, WorldPauseReason.Player, leaseNow);
+					}
+					AfterHostPauseMutation(state, state.Model);
+				}
+			}
+
 			// The rockets of this player that are under way stop too: with the home frozen they could not land, and their crew
 			// would use up its air and food with nobody there to help.
 			int planets = owned.Count;
@@ -2090,6 +2515,7 @@ namespace ONI_Together.SharedUniverse
 				DebugConsole.Log($"[WorldTimeline] Player '{who}' ({playerKey}) disconnected with no owned worlds; re-evaluating idle/speed.");
 				SyncAutoGlobalPauseWhenAllWorldsFrozen(state.Model);
 				GameSpeedSyncer.ReevaluateDedicatedSpeed();
+				UniverseLedgerService.OnPlayerDisconnected(playerKey, who, owned);
 				return true;
 			}
 
@@ -2116,6 +2542,7 @@ namespace ONI_Together.SharedUniverse
 			DebugConsole.Log($"[WorldTimeline] {msg} (newlyPaused={newlyPaused.Count})");
 			try { OxySyncChat.AddSystemMessage(msg); }
 			catch (Exception ex) { DebugConsole.LogWarning($"[WorldTimeline] Offline freeze chat failed: {ex.Message}"); }
+			UniverseLedgerService.OnPlayerDisconnected(playerKey, who, owned);
 			return true;
 		}
 

@@ -5,6 +5,7 @@ using ONI_Together.Networking.Packets.Core;
 using ONI_Together.Networking.Packets.DuplicantActions;
 using ONI_Together.Networking.Packets.Events;
 using ONI_Together.Networking.Packets.Handshake;
+using ONI_Together.Networking.Packets.SharedUniverse;
 using ONI_Together.Networking.Packets.Social;
 using ONI_Together.Networking.Packets.Tools;
 using ONI_Together.Networking.Packets.Tools.Build;
@@ -152,11 +153,27 @@ namespace ONI_Together.Networking.Packets.Architecture
             return id;
         }
 
+		internal static readonly Type[] Protocol41Packets = new[]
+		{
+			typeof(UniverseAuthoritySnapshotPacket),
+			typeof(RocketIdentityDeltaPacket),
+			typeof(OutpostMembershipPacket),
+			typeof(FlightClockSnapshotPacket),
+			typeof(RollbackPreviewPacket),
+			typeof(RollbackCoSignPacket),
+			typeof(RollbackStatusPacket),
+		};
+
 		public static void RegisterDefaults()
 		{
 			using var _ = Profiler.Scope();
 
            Shared.Helpers.PacketRegistrationHelper.AutoRegisterPackets(Assembly.GetExecutingAssembly(), (t=>TryRegister(t)), out int count, out var duration);
+			for (int i = 0; i < Protocol41Packets.Length; i++)
+			{
+				if (!HasRegisteredPacket(Protocol41Packets[i]))
+					TryRegister(Protocol41Packets[i]);
+			}
 			DebugConsole.LogSuccess($"[PacketRegistry] Auto-registering {count} packets took {duration.TotalMilliseconds} ms");
 		}
 

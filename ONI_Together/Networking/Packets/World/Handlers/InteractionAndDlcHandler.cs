@@ -44,7 +44,7 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 		private static readonly int TinkerAllowedHash = DeterministicHash.Hash32("TinkerAllowed");
 		private static readonly int TravelTubeWaxHash = DeterministicHash.Hash32("TravelTubeWax");
 		private static readonly int CancellableMoveCancelHash = DeterministicHash.Hash32("CancellableMoveCancel");
-		private static readonly int TemporalTearConsumeHash = DeterministicHash.Hash32("TemporalTearConsume");
+		internal static readonly int TemporalTearConsumeHash = DeterministicHash.Hash32("TemporalTearConsume");
 		private static readonly int FishFeederMutantSeedsHash = DeterministicHash.Hash32("FishFeederMutantSeeds");
 		private static readonly int RocketRestrictGroundedHash = DeterministicHash.Hash32("RocketRestrictGrounded");
 		private static readonly int ClusterLocSpaceHash = DeterministicHash.Hash32("ClusterLocSpace");
@@ -77,7 +77,8 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 				|| configHash == FireTemporalTearHash
 				|| configHash == GeneShufflerCompleteHash
 				|| configHash == TravelTubeWaxHash
-				|| configHash == CancellableMoveCancelHash;
+				|| configHash == CancellableMoveCancelHash
+				|| configHash == TemporalTearConsumeHash;
 		}
 
 		private static readonly int[] _hashes = new[]
@@ -454,16 +455,47 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 
 			if (hash == TemporalTearConsumeHash)
 			{
-				if (!MultiplayerSession.IsHost)
-					return true;
 				var tear = go.GetComponent<TemporalTear>();
 				if (tear == null) return false;
-				if (packet.SliderIndex != 0 && NetworkIdentityRegistry.TryGetComponent<Clustercraft>(packet.SliderIndex, out var craft) && craft != null)
+				if (MultiplayerSession.IsHost)
 				{
-					tear.ConsumeCraft(craft);
-					return true;
+					if (packet.SliderIndex != 0
+						&& NetworkIdentityRegistry.TryGetComponent<Clustercraft>(packet.SliderIndex, out var craft)
+						&& craft != null
+						&& tear.IsOpen()
+						&& craft.Location == tear.Location
+						&& !craft.IsFlightInProgress()
+						&& TemporalTear.HasDuplicantOnBoard(craft))
+					{
+						tear.ConsumeCraft(craft);
+						return true;
+					}
+					return false;
 				}
-				return false;
+				// A-09 client cleanup: destroy living crew inside the consumed craft's interior world
+				// and retire the craft locally so no ghost MinionIdentity crew lingers on clients.
+				if (packet.SliderIndex != 0
+					&& NetworkIdentityRegistry.TryGetComponent<Clustercraft>(packet.SliderIndex, out var clientCraft)
+					&& clientCraft != null)
+				{
+					WorldContainer interiorWorld = clientCraft.GetComponent<WorldContainer>() ?? clientCraft.ModuleInterface?.GetInteriorWorld();
+					if (interiorWorld != null)
+					{
+						var minions = global::Components.MinionIdentities.Items;
+						for (int i = minions.Count - 1; i >= 0; i--)
+						{
+							var minion = minions[i];
+							if (minion != null && minion.GetMyWorldId() == interiorWorld.id)
+								Util.KDestroyGameObject(minion.gameObject);
+						}
+					}
+					ONI_Together.Rockets.RocketFlightSync.ForgetFlight(packet.SliderIndex);
+					ONI_Together.Rockets.RocketAssemblySync.HostDirected++;
+					try { clientCraft.DestroyCraftAndModules(); }
+					finally { ONI_Together.Rockets.RocketAssemblySync.HostDirected--; }
+				}
+				tear.m_hasConsumedCraft = true;
+				return true;
 			}
 
 			if (hash == FishFeederMutantSeedsHash)
@@ -579,7 +611,10 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 			{
 				var selector = go.GetComponent<ClusterDestinationSelector>();
 				if (selector == null || selector is RocketClusterDestinationSelector) return false;
-				if (packet.StringValue == "INVALID")
+				bool isClear = packet.StringValue == "INVALID";
+				if (!Shared.Rockets.AxialWireRules.ShouldAcceptDestination(selector.assignable, isClear, selector is EntityClusterDestinationSelector))
+					return false;
+				if (isClear)
 				{
 					selector.SetDestination(AxialI.INVALID);
 					return true;
@@ -595,14 +630,10 @@ namespace ONI_Together.Networking.Packets.World.Handlers
 		private static bool TryParseAxialI(string value, out AxialI result)
 		{
 			result = AxialI.INVALID;
-			if (string.IsNullOrEmpty(value))
-				return false;
-			int comma = value.IndexOf(',');
-			if (comma <= 0 || comma >= value.Length - 1)
-				return false;
-			if (int.TryParse(value.Substring(0, comma), out int q) && int.TryParse(value.Substring(comma + 1), out int r))
+			if (Shared.Rockets.AxialWireRules.TryParseQR(value, out int r, out int q))
 			{
-				result = new AxialI(q, r);
+				// U60 AxialI(int a, int b) assigns r = a, q = b.
+				result = new AxialI(r, q);
 				return true;
 			}
 			return false;

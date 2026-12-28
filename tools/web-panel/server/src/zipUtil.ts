@@ -4,6 +4,9 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import yauzl from 'yauzl';
 import yazl from 'yazl';
+import { isAllowedColonyFile, isForbiddenIdentityFile, stripUtf8Bom } from './sidecars.js';
+
+export { isForbiddenIdentityFile };
 
 export interface SafeExtractResult {
   extractedFiles: string[];
@@ -18,8 +21,6 @@ export interface SafeExtractOptions {
   maxTotalBytes?: number;
   maxFiles?: number;
 }
-
-const ALLOWED_EXTENSIONS = new Set(['.sav', '.png', '.json']);
 
 export function validateZipEntryPath(rawEntryName: string): {
   safe: boolean;
@@ -46,11 +47,6 @@ export function validateZipEntryPath(rawEntryName: string): {
     }
   }
   return { safe: true, normalizedRel: segments.join('/') };
-}
-
-export function isForbiddenIdentityFile(relPath: string): boolean {
-  const base = path.posix.basename(relPath.replace(/\\/g, '/')).toLowerCase();
-  return base === 'player_key.txt';
 }
 
 export async function safeExtractSaveZip(
@@ -125,12 +121,12 @@ export async function safeExtractSaveZip(
           return;
         }
 
-        const ext = path.posix.extname(relPosix).toLowerCase();
-        if (!ALLOWED_EXTENSIONS.has(ext)) {
+        if (!isAllowedColonyFile(relPosix)) {
           result.skippedFiles.push(relPosix);
           zipfile.readEntry();
           return;
         }
+        const ext = path.posix.extname(relPosix).toLowerCase();
 
         if (result.extractedFiles.length >= maxFiles) {
           fail(new Error(`ZIP 内文件数量超过安全上限 (${maxFiles})`));
@@ -203,7 +199,12 @@ export function createZipStream(entries: ZipWriteEntry[]): NodeJS.ReadableStream
     if (item.filePath && fs.existsSync(item.filePath)) {
       zip.addFile(item.filePath, cleanName);
     } else if (item.content !== undefined) {
-      const buf = Buffer.isBuffer(item.content) ? item.content : Buffer.from(item.content, 'utf8');
+      const strContent =
+        typeof item.content === 'string' &&
+        (cleanName.toLowerCase().endsWith('.json') || cleanName.toLowerCase().endsWith('.jsonl'))
+          ? stripUtf8Bom(item.content)
+          : item.content;
+      const buf = Buffer.isBuffer(strContent) ? strContent : Buffer.from(strContent, 'utf8');
       zip.addBuffer(buf, cleanName);
     }
   }

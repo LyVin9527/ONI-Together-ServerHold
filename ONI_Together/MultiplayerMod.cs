@@ -276,6 +276,7 @@ namespace ONI_Together
 			///does weird force restarts; replaced with plib version checker that doesnt restart the game
 			//ModUpdater.Updater.CheckForUpdate();
 			PacketRegistry.RegisterDefaults();
+			ONI_Together.SharedUniverse.UniverseAuthorityNetworkBridge.EnsureWired();
 			InitializeAllIntegrations(); // All mods should be loaded, now find and initialize any integrations
 
 			// Bridge the OxySync surface of the ONI_Together_API assembly, if a mod using it is present.

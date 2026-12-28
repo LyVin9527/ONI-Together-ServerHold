@@ -18,13 +18,14 @@ import type {
   WorldgenStatus,
   WsServerMessage,
 } from './types.js';
-import { assertSafeRunHome, writeFileAtomic } from './config.js';
+import { assertSafeRunHome, writeFileAtomic, writeJsonAtomic } from './config.js';
 import { EngineBridgeClient, type BridgeHealth } from './bridgeClient.js';
 import { buildOfflinePreview, createBuiltinFallbackCatalog, resolveMixingConflicts } from './defaultCatalog.js';
 import { HostMetricsSampler } from './hostMetrics.js';
 import { normalizeRawLogLines } from './logNormalizer.js';
 import { parseOniSaveHeaderFromFile } from './savParser.js';
 import { isValidColonyName, MAX_COLONY_NAME_LENGTH, sanitizeFolderName, SaveLibrary } from './saveLibrary.js';
+import { parseJsonBomSafe } from './sidecars.js';
 
 export interface SupervisorOptions {
   dataDir: string;
@@ -244,13 +245,13 @@ export class ServerSupervisor {
   public adoptInGameOps(): void {
     const runHome = this.getConfig().serverRunHome;
     try {
-      const written = JSON.parse(fs.readFileSync(path.join(runHome, PANEL_OPS_FILE), 'utf8')) as {
+      const written = parseJsonBomSafe<{
         saveId?: string | null;
         adminPlayerKeys?: string[];
-      };
-      const now = JSON.parse(fs.readFileSync(path.join(runHome, 'dedicated_server.json'), 'utf8').replace(/^\uFEFF/, '')) as {
+      }>(fs.readFileSync(path.join(runHome, PANEL_OPS_FILE), 'utf8'));
+      const now = parseJsonBomSafe<{
         AdminPlayerKeys?: string[];
-      };
+      }>(fs.readFileSync(path.join(runHome, 'dedicated_server.json'), 'utf8'));
       const meta = written.saveId ? this.saveLibrary.getSaveMeta(written.saveId) : null;
       if (!meta || !Array.isArray(written.adminPlayerKeys) || !Array.isArray(now.AdminPlayerKeys)) return;
       const before = meta.serverSettings?.adminPlayerKeys ?? [];
@@ -271,13 +272,13 @@ export class ServerSupervisor {
     this.adoptInGameOps();
     const runHome = this.getConfig().serverRunHome;
     try {
-      const now = JSON.parse(fs.readFileSync(path.join(runHome, 'dedicated_server.json'), 'utf8').replace(/^\uFEFF/, '')) as {
+      const now = parseJsonBomSafe<{
         AdminPlayerKeys?: string[];
-      };
-      writeFileAtomic(
-        path.join(runHome, PANEL_OPS_FILE),
-        JSON.stringify({ saveId, adminPlayerKeys: now.AdminPlayerKeys ?? [] }, null, 2) + '\n',
-      );
+      }>(fs.readFileSync(path.join(runHome, 'dedicated_server.json'), 'utf8'));
+      writeJsonAtomic(path.join(runHome, PANEL_OPS_FILE), {
+        saveId,
+        adminPlayerKeys: now.AdminPlayerKeys ?? [],
+      });
     } catch {
       // that engine was not started with settings of this panel
     }
@@ -325,11 +326,11 @@ export class ServerSupervisor {
     };
 
     const jsonPath = path.join(cfg.serverRunHome, 'dedicated_server.json');
-    writeFileAtomic(jsonPath, JSON.stringify(payload, null, 2) + '\n');
-    writeFileAtomic(
-      path.join(cfg.serverRunHome, PANEL_OPS_FILE),
-      JSON.stringify({ saveId: opts.saveId ?? null, adminPlayerKeys: payload.AdminPlayerKeys }, null, 2) + '\n',
-    );
+    writeJsonAtomic(jsonPath, payload);
+    writeJsonAtomic(path.join(cfg.serverRunHome, PANEL_OPS_FILE), {
+      saveId: opts.saveId ?? null,
+      adminPlayerKeys: payload.AdminPlayerKeys,
+    });
     return jsonPath;
   }
 
@@ -360,6 +361,55 @@ export class ServerSupervisor {
     const activeSavPath = this.saveLibrary.getActiveSaveAbsolutePath(meta);
     if (!activeSavPath || !fs.existsSync(activeSavPath)) {
       throw new Error(`存档文件不存在: ${activeSavPath || '(未设置 activeSaveRelPath)'}`);
+    }
+
+    // Check BEFORE overwriting dedicated_server.json or spawning a child process whether an
+    // external/unmanaged engine is already listening on the bridge port (A-27 / R4-09).
+    const externalHealth =
+      !this.childProc || this.childProc.exitCode !== null
+        ? await this.probeBridgeHealthDetailed()
+        : null;
+
+    if (externalHealth?.ok && !this.bridgeBaseUrlOverride) {
+      const extState = (externalHealth.state || '').toLowerCase();
+      const sameSaveRunning =
+        (extState === 'running' || extState === 'in_game' || extState === 'loading') &&
+        sameFsPath(externalHealth.activeSavePath, activeSavPath);
+
+      if (sameSaveRunning) {
+        // Attach tracking to the already-running external engine serving this exact save.
+        this.resetSessionState(saveId);
+        this.snapshotExternalBackupFolders();
+        this.liveEngineSavePath = externalHealth.activeSavePath || activeSavPath;
+        this.activeSaveId = saveId;
+        this.mode = extState === 'loading' ? 'starting' : 'running';
+        this.startedAt = new Date().toISOString();
+        this.lastError = null;
+        meta.lastStartedAt = this.startedAt;
+        this.saveLibrary.saveMeta(meta);
+        this.broadcastStatus();
+        this.onBroadcast({ type: 'saves_changed', reason: 'save_attached' });
+        await this.tick();
+        return this.getStatus();
+      }
+
+      if (extState !== 'main_menu') {
+        if (extState === 'worldgen' || extState === 'stopping') {
+          throw new ConflictError(
+            `检测到面板外已有游戏引擎处于 '${externalHealth.state}' 状态，请等待完成或手动停止后再启动`,
+          );
+        }
+        if (!opts?.switchIfRunning) {
+          const extLabel = externalHealth.colonyName || externalHealth.activeSavePath || externalHealth.state;
+          throw new ConflictError(
+            `检测到面板外已有游戏引擎正在运行（${extLabel}），确认要安全停服并切换到「${meta.name}」吗？`,
+          );
+        }
+        const stopped = await this.stopExternalEngine('switch-save');
+        if (!stopped) {
+          throw new Error('面板外已有游戏引擎仍在运行且停服超时，已取消启动以防止双进程冲突');
+        }
+      }
     }
 
     // Only here, where the file is written anew at once: taken over from a server that goes on running, the list would be
@@ -395,15 +445,51 @@ export class ServerSupervisor {
     this.broadcastStatus();
     this.onBroadcast({ type: 'saves_changed', reason: 'save_starting' });
 
-    // If an external/mock bridge is already reachable (e.g. integration tests or pre-launched engine),
-    // instruct it to load this save directly instead of failing on missing OniMoono.exe.
-    const alreadyUp = await this.probeBridgeHealth();
-    if (alreadyUp && this.bridgeBaseUrlOverride) {
-      await this.bridge.saveLoad(activeSavPath);
-      this.mode = 'running';
+    // If a mock bridge (integration tests) or an already-booted external main-menu engine is reachable,
+    // instruct it to load this save directly instead of spawning a second OniMoono.exe.
+    const latestHealth = await this.probeBridgeHealthDetailed();
+    if (latestHealth?.ok) {
+      if (this.bridgeBaseUrlOverride) {
+        try {
+          await this.bridge.saveLoad(activeSavPath);
+        } catch (err) {
+          this.mode = 'stopped';
+          this.activeSaveId = null;
+          this.lastError = err instanceof Error ? err.message : String(err);
+          this.broadcastStatus();
+          throw err;
+        }
+        this.mode = 'running';
+        this.broadcastStatus();
+        await this.tick();
+        return this.getStatus();
+      }
+      if ((latestHealth.state || '').toLowerCase() === 'main_menu') {
+        const cfg = this.getConfig();
+        try {
+          await this.bridge.saveLoad(activeSavPath, {
+            port: cfg.gamePort,
+            maxPlayers: meta.serverSettings?.maxPlayers ?? cfg.defaultMaxPlayers ?? 8,
+            autoStartHost: true,
+          });
+        } catch (err) {
+          this.mode = 'stopped';
+          this.activeSaveId = null;
+          this.lastError = err instanceof Error ? err.message : String(err);
+          this.broadcastStatus();
+          throw err;
+        }
+        this.mode = 'starting';
+        this.broadcastStatus();
+        await this.tick();
+        return this.getStatus();
+      }
+      this.mode = 'stopped';
+      this.activeSaveId = null;
       this.broadcastStatus();
-      await this.tick();
-      return this.getStatus();
+      throw new ConflictError(
+        `检测到桥接端口已有游戏引擎响应（状态: ${latestHealth.state}），已阻止重复拉起第二个引擎进程`,
+      );
     }
 
     this.launchEngineProcess(saveId);
@@ -427,6 +513,17 @@ export class ServerSupervisor {
         Boolean(this.bridgeBaseUrlOverride))
     ) {
       return true;
+    }
+
+    if (
+      initialHealth?.ok &&
+      !this.bridgeBaseUrlOverride &&
+      opts?.requireMainMenu &&
+      initialHealth.state !== 'main_menu'
+    ) {
+      throw new ConflictError(
+        `检测到已有专用服务器引擎正在运行（状态: ${initialHealth.state}），请先停服后再执行此操作`,
+      );
     }
 
     const cfg = this.getConfig();
@@ -486,7 +583,9 @@ export class ServerSupervisor {
   private async doStopActiveServer(reason: string): Promise<SupervisorStatus> {
     const stoppingSaveId = this.activeSaveId;
     if (this.mode === 'stopped' && !this.childProc && !this.bridgeReachable) {
-      return this.getStatus();
+      if (this.bridgeBaseUrlOverride || !(await this.probeBridgeHealth())) {
+        return this.getStatus();
+      }
     }
 
     this.mode = 'stopping';
@@ -526,7 +625,7 @@ export class ServerSupervisor {
       );
     }
 
-    // 2. Wait up to gracefulStopTimeoutMs (default 45s) for child process exit
+    // 2. Wait up to gracefulStopTimeoutMs (default 45s) for child process exit (or external bridge shutdown)
     if (this.childProc && this.childProc.exitCode === null) {
       const exited = await this.waitForChildExit(this.childProc, this.gracefulStopTimeoutMs);
       if (!exited && this.childProc && this.childProc.exitCode === null) {
@@ -543,6 +642,8 @@ export class ServerSupervisor {
           // ignore
         }
       }
+    } else if (sentViaBridge && !this.bridgeBaseUrlOverride) {
+      await this.waitForBridgeDown(this.gracefulStopTimeoutMs);
     }
 
     await this.finalizeStoppedSession(stoppingSaveId, reason, false);
@@ -1500,11 +1601,40 @@ export class ServerSupervisor {
     });
   }
 
+  private async stopExternalEngine(reason: string): Promise<boolean> {
+    try {
+      await this.bridge.command('/stop', 5000);
+    } catch {
+      try {
+        this.writeControlCmdFile('/stop');
+      } catch {
+        // best effort
+      }
+    }
+    const down = await this.waitForBridgeDown(this.gracefulStopTimeoutMs);
+    if (down) {
+      this.bridgeReachable = false;
+      this.bridgeState = null;
+    }
+    void reason;
+    return down;
+  }
+
+  private async waitForBridgeDown(timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const stillUp = await this.probeBridgeHealth();
+      if (!stillUp) return true;
+      await sleep(150);
+    }
+    return !(await this.probeBridgeHealth());
+  }
+
   private loadCatalogCacheFromDisk(): void {
     const cachePath = path.join(this.dataDir, 'catalog_cache.json');
     if (!fs.existsSync(cachePath)) return;
     try {
-      const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as CatalogData;
+      const parsed = parseJsonBomSafe<CatalogData>(fs.readFileSync(cachePath, 'utf8'));
       if (parsed && Array.isArray(parsed.clusters) && parsed.clusters.length > 0) {
         this.cachedCatalog = { ...parsed, source: 'cached' };
       }
@@ -1517,7 +1647,7 @@ export class ServerSupervisor {
     this.cachedCatalog = { ...catalog, source: 'engine_live' };
     try {
       const cachePath = path.join(this.dataDir, 'catalog_cache.json');
-      writeFileAtomic(cachePath, JSON.stringify({ ...catalog, source: 'cached' }, null, 2) + '\n');
+      writeJsonAtomic(cachePath, { ...catalog, source: 'cached' });
     } catch {
       // best effort
     }
@@ -1530,6 +1660,11 @@ export class ServerSupervisor {
   private broadcastWorldgen(): void {
     this.onBroadcast({ type: 'worldgen', payload: { ...this.worldgenStatus } });
   }
+}
+
+function sameFsPath(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 }
 
 function sleep(ms: number): Promise<void> {

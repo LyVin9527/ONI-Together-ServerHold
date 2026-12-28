@@ -204,9 +204,9 @@ namespace ONI_Together.Networking.Packets.World
 					}
 				}
 
-				// Update starmap hex position & travel progress
+				// Update starmap hex position & travel progress (U60 AxialI ctor is (r, q))
 				var gridEntity = go.GetComponent<ClusterGridEntity>();
-				var targetHex = new AxialI(Q, R);
+				var targetHex = new AxialI(R, Q);
 				if (gridEntity != null && gridEntity.Location != targetHex)
 					gridEntity.Location = targetHex;
 

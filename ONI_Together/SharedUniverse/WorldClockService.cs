@@ -65,7 +65,14 @@ namespace ONI_Together.SharedUniverse
 			{
 				int parent = world.ParentWorldId;
 				if (parent < 0 || parent == rawWorldId || parent == ClusterManager.INVALID_WORLD_IDX)
-					return -1; // in flight
+				{
+					// Stage 2A: flying interior uses its own independent FlightClock(RA) when tracked,
+					// avoiding a sudden jump to global GameClock on launch.
+					var auth = UniverseAuthorityStateV1.Instance;
+					if (auth != null && auth.FlightClocks.TryGetActiveSecondsByCabin(rawWorldId, out _))
+						return rawWorldId;
+					return -1; // fallback to global clock when FlightClock is absent
+				}
 				var parentWorld = cm.GetWorld(parent);
 				if (parentWorld == null || parentWorld.IsModuleInterior)
 					return -1;
@@ -101,6 +108,9 @@ namespace ONI_Together.SharedUniverse
 			seconds = 0.0;
 			if (clockWorld < 0)
 				return false;
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null && auth.FlightClocks.TryGetActiveSecondsByCabin(clockWorld, out seconds))
+				return true;
 			var state = WorldTimelineState.Instance;
 			if (state == null || !state.Model.TryGetEntry(clockWorld, out var e) || e == null)
 				return false;
@@ -248,6 +258,16 @@ namespace ONI_Together.SharedUniverse
 				{
 					if (e != null && !e.IsPaused)
 						_worldScratch.Add(e.WorldId);
+				}
+			}
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null)
+			{
+				var flyingCabins = auth.FlightClocks.GetActiveFlyingCabinIds(WorldTimelineService.IsWorldPaused);
+				for (int i = 0; i < flyingCabins.Count; i++)
+				{
+					if (!_worldScratch.Contains(flyingCabins[i]))
+						_worldScratch.Add(flyingCabins[i]);
 				}
 			}
 
@@ -461,6 +481,16 @@ namespace ONI_Together.SharedUniverse
 			{
 				if (e != null)
 					_worldScratch.Add(e.WorldId);
+			}
+			var auth = UniverseAuthorityStateV1.Instance;
+			if (auth != null)
+			{
+				var flyingCabins = auth.FlightClocks.GetActiveFlyingCabinIds(WorldTimelineService.IsWorldPaused);
+				for (int i = 0; i < flyingCabins.Count; i++)
+				{
+					if (!_worldScratch.Contains(flyingCabins[i]))
+						_worldScratch.Add(flyingCabins[i]);
+				}
 			}
 
 			for (int i = 0; i < _worldScratch.Count; i++)

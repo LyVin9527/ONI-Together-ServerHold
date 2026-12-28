@@ -78,6 +78,16 @@ export interface SaveSummary extends SaveMeta {
   checkpointCount: number;
 }
 
+export interface BackupBarrierMeta {
+  version?: number;
+  checkpointId?: string;
+  branchId?: string;
+  eventSeq?: number;
+  topologyRevision?: number;
+  coverage?: string;
+  reason?: string;
+}
+
 export interface BackupItem {
   relPath: string;
   fileName: string;
@@ -96,6 +106,8 @@ export interface BackupItem {
     activeCyclePercent: number;
     isPaused: boolean;
   }>;
+  barrier?: BackupBarrierMeta;
+  sidecars?: string[];
 }
 
 export interface TelemetryPlayer {

@@ -82,6 +82,35 @@ namespace Shared.SharedUniverse
             return crew;
         }
 
+        /// <summary>
+        /// Computes the expected post-splice crew set with strict dupe conservation:
+        /// - Historical target dupes that died before T1 are allowed to return (unioned into expected).
+        /// - Any live dupe in the target world/cabins that did NOT exist in target world/cabins at T0
+        ///   is NEVER silently subtracted/deleted unless explicitly proven born in target world (fail closed!).
+        /// </summary>
+        public static HashSet<int> BuildExpectedCrewAfterSplice(
+            IEnumerable<int> liveAllCrew,
+            IEnumerable<int> liveTargetDupes,
+            IEnumerable<int> histTargetDupes,
+            Func<int, bool>? isProvenBornInTargetWorld = null)
+        {
+            var expected = new HashSet<int>(liveAllCrew);
+            var histSet = new HashSet<int>(histTargetDupes);
+            foreach (int liveId in liveTargetDupes)
+            {
+                if (histSet.Contains(liveId))
+                    continue;
+                if (isProvenBornInTargetWorld != null && isProvenBornInTargetWorld(liveId))
+                {
+                    expected.Remove(liveId);
+                    continue;
+                }
+                throw new InvalidDataException($"复制人 (ID={liveId}) 在检查点之后出现且无法确认仅属于本星，已中止单星回档以防误删，请使用全宇宙回档。");
+            }
+            expected.UnionWith(histSet);
+            return expected;
+        }
+
         public static void VerifyClosure(RocketSave map, KsavSection records, HashSet<int> expectedCrew)
         {
             var ids = new HashSet<int>();

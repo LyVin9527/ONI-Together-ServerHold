@@ -199,16 +199,34 @@ namespace ONI_Together.ServerMode
             broadcastPublic = false;
             publicNotice = null;
 
-            var parsed = DedicatedCommandParser.Parse(input, allowMissingLeadingSlash: isConsole);
-            if (parsed.Kind == DedicatedCommandKind.None)
-                return string.Empty;
-
             bool isLocalListenHost = !isConsole && !MultiplayerSession.IsDedicatedServer && senderPeerId == MultiplayerSession.HostUserID;
             var authority = DedicatedCommandParser.EvaluateAuthority(
                 senderKey,
                 isConsole,
                 isLocalListenHost,
                 DedicatedServerConfig.Current.AdminPlayerKeys);
+
+            // Stage 2B Protocol 41 chat/console commands: /cosign, /rollback full <cp> [--force], /outpost ...
+            UniverseAuthorityNetworkBridge.EnsureWired();
+            bool hasHostAuth = authority != CommandAuthority.Player;
+            if (RollbackCoSignService.TryHandleChatCommand(senderPeerId, senderKey, senderName, input, hasHostAuth, isConsole, out string coSignReply))
+                return coSignReply;
+
+            int? activeWorld = null;
+            if (!isConsole)
+            {
+                int viewed = isLocalListenHost
+                    ? (ClusterManager.Instance != null ? ClusterManager.Instance.activeWorldId : -1)
+                    : WorldViewRegistry.GetActiveWorld(senderPeerId);
+                if (viewed >= 0)
+                    activeWorld = viewed;
+            }
+            if (OutpostCoOpService.HostHandleChatCommand(senderPeerId, senderKey, senderName, input, activeWorld, hasHostAuth, isConsole, out string outpostReply))
+                return outpostReply;
+
+            var parsed = DedicatedCommandParser.Parse(input, allowMissingLeadingSlash: isConsole);
+            if (parsed.Kind == DedicatedCommandKind.None)
+                return string.Empty;
 
             string actor = isConsole ? "Console" : (string.IsNullOrWhiteSpace(senderName) ? $"Player#{senderPeerId}" : senderName!.Trim());
             string actorTag = isConsole ? actor : DedicatedDiagnostics.FormatActor(senderPeerId, actor, senderKey);

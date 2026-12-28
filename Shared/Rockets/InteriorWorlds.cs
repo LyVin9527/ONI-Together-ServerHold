@@ -116,6 +116,9 @@ namespace Shared.Rockets
         /// <summary>Freed areas come back on the next frame; a few retries are plenty.</summary>
         public const int MaxSpaceWaits = 20;
 
+        /// <summary>Bounded backoff retries when a live world still occupies the announced id/area (e.g. hot-join teardown race).</summary>
+        public const int MaxConflictRetries = 8;
+
         public static InteriorAction Decide(InteriorFacts facts)
         {
             if (!facts.SpecValid || !facts.FitsGrid)
@@ -139,6 +142,16 @@ namespace Shared.Rockets
                 case InteriorAction.WaitForSpace: return attempts < MaxSpaceWaits;
                 default: return false;
             }
+        }
+
+        public static bool ShouldRetryConflict(int conflictAttempts, bool doorAlive) =>
+            doorAlive && conflictAttempts >= 0 && conflictAttempts < MaxConflictRetries;
+
+        public static float ConflictRetryDelay(int conflictAttempts)
+        {
+            int shift = conflictAttempts <= 1 ? 0 : System.Math.Min(conflictAttempts - 1, 4);
+            float delay = RetrySeconds * (1 << shift);
+            return delay > 4f ? 4f : delay;
         }
 
         /// <summary>

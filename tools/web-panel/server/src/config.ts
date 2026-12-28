@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PanelConfig, PublicPanelConfig } from './types.js';
+import { parseJsonBomSafe, stripUtf8Bom } from './sidecars.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -107,8 +108,29 @@ export function writeFileAtomic(filePath: string, content: string | Buffer, mode
   fs.mkdirSync(dir, { recursive: true });
   const suffix = crypto.randomBytes(4).toString('hex');
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${suffix}.tmp`;
-  fs.writeFileSync(tmpPath, content, mode !== undefined ? { mode } : undefined);
-  fs.renameSync(tmpPath, filePath);
+  const payload =
+    typeof content === 'string'
+      ? Buffer.from(filePath.toLowerCase().endsWith('.json') ? stripUtf8Bom(content) : content, 'utf8')
+      : content;
+  try {
+    fs.writeFileSync(tmpPath, payload, mode !== undefined ? { mode } : undefined);
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
+/**
+ * Serializes JSON strictly as UTF-8 WITHOUT a BOM (`0xEF 0xBB 0xBF`) and atomically replaces `filePath`.
+ */
+export function writeJsonAtomic(filePath: string, value: unknown, mode?: number): void {
+  const text = stripUtf8Bom(JSON.stringify(value, null, 2) + '\n');
+  writeFileAtomic(filePath, Buffer.from(text, 'utf8'), mode);
 }
 
 export function assertSafeRunHome(runHomeDir: string): void {
@@ -149,7 +171,7 @@ export function loadOrCreatePanelConfig(explicitDataDir?: string): LoadedConfigR
 
   if (fs.existsSync(configPath)) {
     const raw = fs.readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<PanelConfig>;
+    const parsed = parseJsonBomSafe<Partial<PanelConfig>>(raw);
     config = {
       host: process.env.PANEL_HOST || parsed.host || '0.0.0.0',
       port: Number(process.env.PANEL_PORT || parsed.port || 18080),
@@ -177,7 +199,7 @@ export function loadOrCreatePanelConfig(explicitDataDir?: string): LoadedConfigR
       config.passwordSalt = hashed.salt;
       config.passwordHash = hashed.hash;
       generatedInitialPassword = pw;
-      writeFileAtomic(configPath, JSON.stringify(config, null, 2) + '\n', 0o600);
+      writeJsonAtomic(configPath, config, 0o600);
       writeFileAtomic(initialPasswordPath, `${pw}\n`, 0o600);
     }
   } else {
@@ -204,7 +226,7 @@ export function loadOrCreatePanelConfig(explicitDataDir?: string): LoadedConfigR
       protocolVersion: 40,
       gcMode: 'low-memory',
     };
-    writeFileAtomic(configPath, JSON.stringify(config, null, 2) + '\n', 0o600);
+    writeJsonAtomic(configPath, config, 0o600);
     writeFileAtomic(initialPasswordPath, `${initialPw}\n`, 0o600);
     generatedInitialPassword = initialPw;
   }
@@ -219,7 +241,7 @@ export function loadOrCreatePanelConfig(explicitDataDir?: string): LoadedConfigR
 }
 
 export function savePanelConfig(configPath: string, config: PanelConfig): void {
-  writeFileAtomic(configPath, JSON.stringify(config, null, 2) + '\n', 0o600);
+  writeJsonAtomic(configPath, config, 0o600);
 }
 
 export function toPublicConfig(

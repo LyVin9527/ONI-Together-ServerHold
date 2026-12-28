@@ -60,6 +60,7 @@ namespace ONI_Together.ServerMode
 			_reusable = null;
 			float gameTime = GameClock.Instance != null ? GameClock.Instance.GetTime() : 0f;
 			Scheduler.Reset(gameTime);
+			UniverseLedgerService.OnWorldSpawned(loaded);
 		}
 
 		public static void OnSessionEnded()
@@ -68,6 +69,7 @@ namespace ONI_Together.ServerMode
 				ReturningPlayers.Clear();
 			_reusable = null;
 			Scheduler.Clear();
+			UniverseLedgerService.OnSessionEnded(IsReloading);
 		}
 
 		public static string GetCheckpointDir()
@@ -197,6 +199,9 @@ namespace ONI_Together.ServerMode
 					DebugConsole.LogWarning($"[QuickSL] Saving timeline sidecar for {fileName} failed: {sideEx.Message}");
 				}
 
+				if (kind != QuickCheckpointKind.PreReload)
+					UniverseLedgerService.RecordVerifiedCheckpoint(fullPath, now.ToUniversalTime().Ticks);
+
 				if (prune)
 					PruneOldCheckpoints(protectedPath);
 				DebugConsole.Log($"[QuickSL] Saved {kind} checkpoint {fileName} ({bytes / 1024} KB) in {elapsedMs:F0} ms");
@@ -219,6 +224,85 @@ namespace ONI_Together.ServerMode
 			}
 		}
 
+		/// <summary>
+		/// Stage 1 automatic barrier checkpoint. Reuses an existing verified checkpoint within 30 seconds when no
+		/// conflicting mutation occurred (avoiding a second full save stall), guards <see cref="VerifiedSave.Ready"/>
+		/// (recording a <c>CoverageGap</c> instead of failing silently), and writes <c>&lt;checkpoint&gt;.sav.barrier.json</c>
+		/// while keeping <see cref="QuickCheckpointKind.Auto"/> on the Protocol 40 wire.
+		/// </summary>
+		public static Shared.SharedUniverse.BarrierSidecarMeta SaveBarrierCheckpoint(
+			Shared.SharedUniverse.BarrierReason reason,
+			string actorKey,
+			IReadOnlyCollection<int> affectedWorldIds,
+			bool silent = true)
+		{
+			if (!MultiplayerSession.IsHostInSession || !Utils.IsInGame() || SaveLoader.Instance == null)
+				return null;
+			if (IsReloading || ONI_Together.SharedUniverse.LiveWorldSwapService.SavesBlocked)
+			{
+				UniverseLedgerService.RecordCoverageGap(reason, actorKey, affectedWorldIds, IsReloading ? "IsReloading" : "SavesBlocked");
+				return null;
+			}
+
+			long nowUtcTicks = System.DateTime.UtcNow.Ticks;
+			if (Shared.SharedUniverse.UniverseLedgerModel.AllowsCheckpointReuse(reason)
+				&& UniverseLedgerService.TryGetReusableCheckpoint(nowUtcTicks, reason, out string reusePath, out long reuseUtcTicks))
+			{
+				try
+				{
+					var reuseSidecar = UniverseLedgerService.BuildBarrierSidecar(
+						reusePath,
+						reason,
+						actorKey,
+						affectedWorldIds,
+						explicitUtcTicks: reuseUtcTicks);
+					// Never clobber an existing OfflineFloor sidecar's reason or B4 protection when another barrier reuses it.
+					Shared.SharedUniverse.BarrierSidecarMeta.TryLoadSidecar(reusePath, out var existingSidecar);
+					var finalSidecar = Shared.SharedUniverse.UniverseLedgerModel.MergeReusedSidecar(existingSidecar, reuseSidecar);
+					Shared.SharedUniverse.BarrierSidecarMeta.SaveSidecar(reusePath, finalSidecar);
+					UniverseLedgerService.RecordBarrierCheckpointWritten(reason, actorKey, affectedWorldIds, reusePath, reuseUtcTicks, reused: true);
+					DebugConsole.Log($"[QuickSL] Reused recent verified checkpoint {Path.GetFileName(reusePath)} for barrier {reason} (sidecarReason={finalSidecar.BarrierReason}).");
+					return finalSidecar;
+				}
+				catch (System.Exception ex)
+				{
+					DebugConsole.LogWarning($"[QuickSL] Upgrading reused barrier sidecar ({reason}) failed: {ex.Message}");
+				}
+			}
+
+			if (!VerifiedSave.Ready)
+			{
+				UniverseLedgerService.RecordCoverageGap(reason, actorKey, affectedWorldIds, "VerifiedSave.Ready=false");
+				return null;
+			}
+
+			var cp = SaveCheckpoint(QuickCheckpointKind.Auto, silent: silent, protectedPath: null, prune: false);
+			if (cp == null || string.IsNullOrEmpty(cp.FullPath))
+			{
+				UniverseLedgerService.RecordCoverageGap(reason, actorKey, affectedWorldIds, "SaveCheckpoint failed");
+				return null;
+			}
+
+			long cpUtcTicks = cp.TimestampLocal.ToUniversalTime().Ticks;
+			var sidecar = UniverseLedgerService.BuildBarrierSidecar(
+				cp.FullPath,
+				reason,
+				actorKey,
+				affectedWorldIds,
+				explicitUtcTicks: cpUtcTicks);
+			try
+			{
+				Shared.SharedUniverse.BarrierSidecarMeta.SaveSidecar(cp.FullPath, sidecar);
+			}
+			catch (System.Exception ex)
+			{
+				DebugConsole.LogWarning($"[QuickSL] Saving barrier sidecar for {cp.FileName} failed: {ex.Message}");
+			}
+			UniverseLedgerService.RecordBarrierCheckpointWritten(reason, actorKey, affectedWorldIds, cp.FullPath, cpUtcTicks, reused: false);
+			PruneOldCheckpoints(cp.FullPath);
+			return sidecar;
+		}
+
 		/// <summary>A checkpoint saved with prune: false is kept: the oldest ones over the limit go now.</summary>
 		internal static void PruneAfter(string protectedPath) => PruneOldCheckpoints(protectedPath);
 
@@ -229,6 +313,7 @@ namespace ONI_Together.ServerMode
 				return;
 			VerifiedSave.TryDelete(checkpoint.FullPath);
 			VerifiedSave.TryDelete(Shared.SharedUniverse.CheckpointTimelineMeta.SidecarPathFor(checkpoint.FullPath));
+			Shared.SharedUniverse.BarrierSidecarMeta.DeleteSidecars(checkpoint.FullPath);
 			DebugConsole.Log($"[QuickSL] Discarded {checkpoint.FileName}: the rollback it was saved for was refused.");
 		}
 
@@ -240,6 +325,7 @@ namespace ONI_Together.ServerMode
 			try
 			{
 				string normalizedProtected = !string.IsNullOrEmpty(protectedPath) ? Path.GetFullPath(protectedPath) : null;
+				var protectedOffline = UniverseLedgerService.GetProtectedOfflineFloorFiles();
 				var all = ListCheckpoints(includeLegacy: false);
 				var toDelete = QuickCheckpointRules.SelectToPrune(
 					all,
@@ -254,11 +340,14 @@ namespace ONI_Together.ServerMode
 							continue;
 						if (normalizedProtected != null && string.Equals(Path.GetFullPath(item.FullPath), normalizedProtected, System.StringComparison.OrdinalIgnoreCase))
 							continue;
+						if (protectedOffline.Contains(item.FileName))
+							continue;
 						if (File.Exists(item.FullPath))
 							File.Delete(item.FullPath);
 						string sidecar = Shared.SharedUniverse.CheckpointTimelineMeta.SidecarPathFor(item.FullPath);
 						if (File.Exists(sidecar))
 							File.Delete(sidecar);
+						Shared.SharedUniverse.BarrierSidecarMeta.DeleteSidecars(item.FullPath);
 					}
 					catch (System.Exception ex)
 					{
@@ -312,6 +401,8 @@ namespace ONI_Together.ServerMode
 			public bool Ok;
 			public string Source;
 			public string FileName;
+			public string FullPath;
+			public long UtcTicks;
 			public long Bytes;
 			public double Ms;
 			public int Cycle;
@@ -422,6 +513,8 @@ namespace ONI_Together.ServerMode
 			{
 				Source = Path.GetFileName(save.Path),
 				FileName = fileName,
+				FullPath = finalPath,
+				UtcTicks = writeTime.Ticks,
 				Bytes = length,
 				Cycle = save.Cycle,
 				CyclePercent = save.CyclePercent,
@@ -452,6 +545,8 @@ namespace ONI_Together.ServerMode
 					string sidecar = Shared.SharedUniverse.CheckpointTimelineMeta.SidecarPathFor(finalPath);
 					if (!File.Exists(finalPath) && File.Exists(sidecar))
 						File.Delete(sidecar);
+					if (!File.Exists(finalPath))
+						Shared.SharedUniverse.BarrierSidecarMeta.DeleteSidecars(finalPath);
 				}
 				catch { }
 			}
@@ -470,6 +565,7 @@ namespace ONI_Together.ServerMode
 			if (done.Ok)
 			{
 				ONI_Together.DebugTools.NetPerf.CheckpointsAdopted++;
+				UniverseLedgerService.RecordVerifiedCheckpoint(done.FullPath, done.UtcTicks);
 				PruneOldCheckpoints();
 				DebugConsole.Log($"[QuickSL] Saved Auto checkpoint {done.FileName} by copying the recent save {done.Source} ({done.Bytes / 1024} KB) in {done.Ms:F0} ms off the main thread");
 				try { OxySyncChat.AddSystemMessage(string.Format(SM.QUICK_SL_SAVED_AUTO, done.Cycle, done.CyclePercent)); }
@@ -488,7 +584,10 @@ namespace ONI_Together.ServerMode
 			MultiplayerPauseHold.Release(PauseHoldReason.HardSync);
 		}
 
-		public static bool ReloadCheckpoint(string checkpointPath, out string error)
+		public static bool ReloadCheckpoint(string checkpointPath, out string error) =>
+			ReloadCheckpoint(checkpointPath, ONI_Together.SharedUniverse.PerPlayerOwnership.LocalKey, isHost: true, out error);
+
+		public static bool ReloadCheckpoint(string checkpointPath, string requesterKey, bool isHost, out string error)
 		{
 			error = string.Empty;
 			if (!MultiplayerSession.IsHost || !MultiplayerSession.InActiveSession || !Utils.IsInGame())
@@ -512,6 +611,28 @@ namespace ONI_Together.ServerMode
 				return false;
 			}
 
+			// Stage 1 B4 OfflineFloor enforcement via unified RollbackPlanner.
+			var plan = Shared.SharedUniverse.RollbackPlanner.Plan(new Shared.SharedUniverse.RollbackPlanRequest
+			{
+				FullUniverseRequested = true,
+				RequesterKey = requesterKey ?? string.Empty,
+				IsHost = isHost,
+				TargetCheckpointUtcTicks = UniverseLedgerService.ResolveCheckpointUtcTicks(checkpointPath),
+				LiveGameTime = GameClock.Instance != null ? GameClock.Instance.GetTimeAsDouble() : 0.0,
+				CurrentlyOfflineFloors = UniverseLedgerService.GetActiveOfflineFloors(),
+			});
+			if (!plan.Allowed)
+			{
+				error = plan.Reason;
+				DebugConsole.LogWarning($"[QuickSL] Full-universe rollback blocked by OfflineFloor: {plan.Reason}");
+				return false;
+			}
+			if (plan.RequiresHostEmergencyWarning && !string.IsNullOrEmpty(plan.HostEmergencyWarning))
+			{
+				DebugConsole.LogWarning($"[QuickSL] {plan.HostEmergencyWarning}");
+				NotifyChat(plan.HostEmergencyWarning);
+			}
+
 			string activeSave = DedicatedServerConfig.GetActiveSavePath();
 			if (string.IsNullOrEmpty(activeSave))
 			{
@@ -529,6 +650,7 @@ namespace ONI_Together.ServerMode
 				error = "the save could not be put in place (see the log)";
 				return false;
 			}
+			UniverseLedgerService.RecordRollbackExecuted(Shared.SharedUniverse.RollbackTier.Tier3FullUniverse, -1, checkpointPath, requesterKey);
 			return true;
 		}
 

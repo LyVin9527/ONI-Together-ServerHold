@@ -117,9 +117,9 @@ namespace Shared.SharedUniverse
             return true;
         }
 
-        public bool Release(string? requesterRawKey, int worldId, bool isHost, out string? previousOwner)
+        public bool CanRelease(string? requesterRawKey, int worldId, bool isHost, out string? currentOwner)
         {
-            previousOwner = null;
+            currentOwner = null;
             if (!_ownerByWorld.TryGetValue(worldId, out string? owner))
                 return false;
             if (!isHost)
@@ -127,7 +127,14 @@ namespace Shared.SharedUniverse
                 if (!PlayerKey.TryNormalize(requesterRawKey, out string? key) || key != owner)
                     return false;
             }
-            previousOwner = owner;
+            currentOwner = owner;
+            return true;
+        }
+
+        public bool Release(string? requesterRawKey, int worldId, bool isHost, out string? previousOwner)
+        {
+            if (!CanRelease(requesterRawKey, worldId, isHost, out previousOwner))
+                return false;
             _ownerByWorld.Remove(worldId);
             return true;
         }
@@ -856,6 +863,22 @@ namespace Shared.SharedUniverse
         /// was set just now (nothing was read) must not end up in the future.
         /// </summary>
         public static double ShiftRestoredStamp(double stamp, double owed, double now) => Math.Min(now, stamp + owed);
+
+        /// <summary>
+        /// Shifts <c>Operational.activeStartTime</c> / <c>inactiveStartTime</c> by <paramref name="deltaSeconds"/>,
+        /// clamping to <c>[0, maxNow]</c> so neither negative rollback shifts nor already-refreshed stamps corrupt uptime.
+        /// </summary>
+        public static float ShiftOperationalTimestamp(float startTime, float deltaSeconds, float maxNow)
+        {
+            if (float.IsNaN(startTime) || float.IsInfinity(startTime) || float.IsNaN(deltaSeconds) || float.IsInfinity(deltaSeconds))
+                return startTime;
+            float shifted = startTime + deltaSeconds;
+            if (shifted < 0f)
+                shifted = 0f;
+            if (!float.IsNaN(maxNow) && !float.IsInfinity(maxNow) && maxNow >= 0f && shifted > maxNow)
+                shifted = maxNow;
+            return shifted;
+        }
 
         /// <summary>
         /// Moves game-time stamps by <paramref name="shift"/> and then drops the ones older than <paramref name="duration"/>.

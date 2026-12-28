@@ -29,6 +29,7 @@ namespace ONI_Together.ServerMode
 		private static GameObject _dialog;
 		private static PDialog _spec;
 		private static CheckpointTimelineMeta _pendingConfirm;
+		private static string _pendingForceFile;
 		private static string _statusNote;
 		private static bool _singleWorldMode = true;
 		private static int _selectedWorldId = -1;
@@ -48,6 +49,7 @@ namespace ONI_Together.ServerMode
 			_clientRollbackPendingUntil = 0f;
 			_clientSaveRequestedAt = null;
 			_pendingConfirm = null;
+			_pendingForceFile = null;
 			_statusNote = null;
 			_selectedWorldId = -1;
 			DestroyDialog();
@@ -119,6 +121,7 @@ namespace ONI_Together.ServerMode
 		public static void Close(string why)
 		{
 			_pendingConfirm = null;
+			_pendingForceFile = null;
 			_statusNote = null;
 			_clientWaitingList = false;
 			DestroyDialog();
@@ -371,11 +374,30 @@ namespace ONI_Together.ServerMode
 					}
 					else
 					{
-						string fullPath = QuickCheckpointService.FindCheckpoint(target.FileName);
-						if (!QuickCheckpointService.ReloadCheckpoint(fullPath, out string err))
+						bool forceThis = !string.IsNullOrEmpty(_pendingForceFile)
+							&& string.Equals(_pendingForceFile, target.FileName, System.StringComparison.Ordinal);
+						if (UniverseAuthorityNetworkBridge.TryStartFullRollbackFromUi(
+							target.FileName,
+							forceHostOverride: forceThis,
+							out string fullMsg,
+							out bool needsForce))
 						{
 							_pendingConfirm = null;
-							_statusNote = string.Format(SM.QUICK_SL_RELOAD_FAILED, err);
+							_pendingForceFile = null;
+							_statusNote = fullMsg;
+							if (RollbackCoSignService.HasActiveSession)
+								Close("opened co-sign preview");
+							else
+								Build();
+						}
+						else
+						{
+							_pendingForceFile = needsForce ? target.FileName : null;
+							if (!needsForce)
+								_pendingConfirm = null;
+							_statusNote = needsForce
+								? fullMsg + "\n（如需以房主紧急恢复跳过离线安全底线，请再次点击确认按钮。）"
+								: fullMsg;
 							Build();
 						}
 					}
@@ -383,6 +405,7 @@ namespace ONI_Together.ServerMode
 				confirmButtons.AddChild(MakeButton("ConfirmNo", SM.QUICK_SL_CONFIRM_NO, pink: false, enabled: true, onClick: () =>
 				{
 					_pendingConfirm = null;
+					_pendingForceFile = null;
 					Build();
 				}));
 				confirmPanel.AddChild(confirmButtons);

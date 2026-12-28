@@ -9,31 +9,31 @@ namespace ONI_Together.Networking
 		// TargetRpc dispatch, and bounded/null-aware RPC and Variant framing.
 		// Version 1 peers must not connect because their wire identifiers differ.
 		// Version 3 was used by two branches with different wire formats:
-		// - ServerHold M3 added the entity reconciliation packets (EntityDigestPacket,
+		// - liweijin M3 added the entity reconciliation packets (EntityDigestPacket,
 		//   EntityResyncRequestPacket, EntityChunkStatePacket) and host re-announcements of known items;
 		// - m4/foundations appended the persistent player key and display name to
 		//   GameStateRequestPacket and changed chunk interest-group ids to bit-packed (world, chunk)
 		//   ids (Shared/OxySync/InterestGroupIds.cs).
-		// Version 4 was used twice as well: ServerHold for the merge of both (M3 + foundations), and
+		// Version 4 was used twice as well: liweijin for the merge of both (M3 + foundations), and
 		// m4/claim-flow (foundations only) for the home-claim packets (SharedUniverseInfoPacket,
 		// HomeClaimRequestPacket, HomeClaimResultPacket; Shared/SharedUniverse/UniverseInfo.cs and
 		// HomeClaimRules.cs hold their payloads).
-		// Version 5 is ServerHold with the claim flow merged in, so a peer built from either version-4
+		// Version 5 is liweijin with the claim flow merged in, so a peer built from either version-4
 		// branch is rejected. Version 2 and 3 peers are rejected by the version check as before.
-		// Version 6 is ServerHold with m4/claim-ui merged in. The wire format is that of version 5, but the
+		// Version 6 is liweijin with m4/claim-ui merged in. The wire format is that of version 5, but the
 		// behaviour differs: a listen-server host claims the start world itself and homeless clients
 		// get the home picker, so neither a version-5 peer nor an m4/claim-ui (version 4) peer may join.
-		// Version 7 is ServerHold with m4/immigration merged in: every claimed home has its own printing
+		// Version 7 is liweijin with m4/immigration merged in: every claimed home has its own printing
 		// timer. PrintingPodSyncer gains two reliable SyncVars (_printablesAvailable, _printIndex) and
 		// _timeBeforeSpawn now carries the pod's own world; a version-6 peer would tick the global
 		// timer itself and overwrite it with every pod's time, so it must not join.
-		// Version 8 is ServerHold with m3/commands merged in: clients send their tool actions and side-screen
+		// Version 8 is liweijin with m3/commands merged in: clients send their tool actions and side-screen
 		// changes as sequenced commands the host acknowledges. Four new packets (PlayerCommandPacket,
 		// PlayerCommandResultPacket, PlayerCommandAppliedPacket, PlayerCommandModePacket; payloads in
 		// Shared/Commands/) change the packet registry, and BuildPacket / UtilityBuildPacket now place on
 		// any world, not only the host's active one. m5/high-tick had planned 8 and takes 9 when it merges,
 		// m4/rockets 10, m3/storage 11.
-		// Version 9 is ServerHold with m5/high-tick merged in: a new ClientViewPacket (client -> host, the
+		// Version 9 is liweijin with m5/high-tick merged in: a new ClientViewPacket (client -> host, the
 		// world the player looks at) changes the packet registry; WorldUpdatePacket is sent per player
 		// (and may carry temperature-only changes), and players looking at another world receive the
 		// host's duplicants as low-rate SyncVarBatchPacket snapshots instead of 30 Hz deltas.
@@ -249,7 +249,11 @@ namespace ONI_Together.Networking
 		// 40 (2026-12-24): WorkableCompleteKind.Studyable (30) replaces inferred completion.
 		// BuildingErrandsSubscribePacket and BuildingErrandsPacket add on-demand, host-ranked
 		// building errands and change the auto-registered packet fingerprint. Both peers must upgrade.
-		public const int CurrentProtocolVersion = 40;
+		// 41 (2026-12-28): Stage 2B Rocket-Era Universe Authority, CoOpOutpost, FlightClock(RA), and Tier 3 Co-Sign.
+		// Adds 7 packets (UniverseAuthoritySnapshotPacket, RocketIdentityDeltaPacket, OutpostMembershipPacket,
+		// FlightClockSnapshotPacket, RollbackPreviewPacket, RollbackCoSignPacket, RollbackStatusPacket) and persisted
+		// UniverseAuthorityStateV1 (with explicit P40<->P41 cross-schema splice gate). Both peers must upgrade.
+		public const int CurrentProtocolVersion = 41;
 
 		private static int? _packetFingerprint;
 		private static string _modVersion;

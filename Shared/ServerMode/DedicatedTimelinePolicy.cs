@@ -237,6 +237,20 @@ namespace Shared.ServerMode
         }
 
         /// <summary>
+        /// Stage 2A / B5 (LOCKED): Unmanned <c>RoboPilotModule</c> rockets in space follow their owner's
+        /// pause/freeze/resume state AND NEVER wake a 0-player dedicated server.
+        /// </summary>
+        public static bool ShouldUnmannedSpaceRocketRun(
+            bool isDedicatedServer,
+            int onlineRemotePlayerCount,
+            bool ownerOfflineOrPaused)
+        {
+            if (isDedicatedServer && onlineRemotePlayerCount <= 0)
+                return false;
+            return !ownerOfflineOrPaused;
+        }
+
+        /// <summary>
         /// P0-3 (a): True when a connected remote client pressing Space/Unpause or changing speed on a
         /// dedicated server is allowed to drain global pause (Classic saves OR 0-claimed-home Shared Universe,
         /// unless explicitly OP-paused or held by a transient operational lock).

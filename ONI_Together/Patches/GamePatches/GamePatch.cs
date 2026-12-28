@@ -94,6 +94,7 @@ namespace ONI_Together.Patches.GamePatches
             // A client that reloads in the middle of a live world swap: its coroutine ends with the scene, its flags would not.
             ONI_Together.SharedUniverse.LiveWorldSwapService.ResetOnLevelLoad();
             ONI_Together.SharedUniverse.SingleWorldSwapChunkPacket.ResetOnLevelLoad();
+            ONI_Together.SharedUniverse.UniverseAuthorityNetworkBridge.ResetOnLevelLoad();
             ONI_Together.Patches.World.ConstructionSites.ResetOnLevelLoad();
             ONI_Together.Patches.World.ReconstructablePatches.ResetOnLevelLoad();
 		}
@@ -116,6 +117,7 @@ namespace ONI_Together.Patches.GamePatches
         if (!CellDeltaSyncer.Enabled)
           WorldUpdateBatcher.Update();
       }
+      ONI_Together.SharedUniverse.UniverseAuthorityNetworkBridge.Tick();
     }
   }
 

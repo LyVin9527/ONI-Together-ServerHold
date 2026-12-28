@@ -153,6 +153,7 @@ namespace ONI_Together.Networking
             ONI_Together.ServerMode.MultiplayerPauseHold.OnSessionEnded();
             ONI_Together.ServerMode.QuickCheckpointService.OnSessionEnded();
             ONI_Together.ServerMode.QuickCheckpointScreen.OnSessionEnded();
+            ONI_Together.SharedUniverse.UniverseAuthorityNetworkBridge.OnSessionEnded();
             // Not when this world goes away with the session (quit, another save): the paused planets stay paused in its save.
             if (MultiplayerSession.IsHost && !MultiplayerSession.IsQuitting && !MultiplayerSession.ShouldHostAfterLoad && !MultiplayerSession.IsDedicatedServer)
                 ONI_Together.SharedUniverse.WorldTimelineService.ResumeAllBeforeSessionEnds();

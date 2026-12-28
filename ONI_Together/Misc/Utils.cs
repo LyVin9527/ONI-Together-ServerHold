@@ -603,6 +603,9 @@ namespace ONI_Together.Misc
 	        if (ONI_Together.SharedUniverse.WorldTimelineService.TryFreezeDisconnectedPlayer(playerKey, playerName))
 		        return;
 
+	        if (!string.IsNullOrEmpty(playerKey))
+		        ONI_Together.ServerMode.UniverseLedgerService.OnPlayerDisconnected(playerKey, playerName, null);
+
 	        if (!(Configuration.Instance?.Host?.Server?.PauseSimOnPlayerDisconnect ?? true)) return;
 
 	        ONI_Together.ServerMode.MultiplayerPauseHold.OnPlayerDisconnected(playerName);

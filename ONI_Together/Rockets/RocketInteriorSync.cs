@@ -32,6 +32,7 @@ namespace ONI_Together.Rockets
 		{
 			public RocketInteriorWorldPacket Announcement;
 			public int Attempts;
+			public int ConflictAttempts;
 			public float NextTry;
 		}
 
@@ -103,6 +104,7 @@ namespace ONI_Together.Rockets
 			PacketSender.SendToAllClients(packet);
 			Announced++;
 			DebugConsole.Log($"[Rockets] Host created interior {packet.Spec} for craft {packet.CraftNetId} (door cell {packet.DoorCell})");
+			SharedUniverse.UniverseAuthorityStateV1.Instance?.OnCabinCreatedHost(craftGo, world);
 			RocketCraftStateSync.MarkDirty(craftGo.GetComponent<Clustercraft>());
 		}
 
@@ -113,6 +115,8 @@ namespace ONI_Together.Rockets
 			var world = ClusterManager.Instance != null ? ClusterManager.Instance.GetWorld(worldId) : null;
 			if (world == null || !world.IsModuleInterior)
 				return;
+			ONI_Together.ServerMode.UniverseLedgerService.RecordCabinDestroyed(worldId, door);
+			SharedUniverse.UniverseAuthorityStateV1.Instance?.OnCabinDestroyedHost(worldId);
 			var craft = door != null ? RocketAssemblySync.CraftOf(door.gameObject) : null;
 			PacketSender.SendToAllClients(new RocketInteriorWorldPacket
 			{
@@ -131,7 +135,11 @@ namespace ONI_Together.Rockets
 		internal static bool MayCreate(GameObject craftGo, string template, System.Action callback)
 		{
 			if (InteriorPlanner.MayCreateLocally(MultiplayerSession.IsClient, Forced.HasValue))
+			{
+				if (MultiplayerSession.IsHostInSession)
+					ONI_Together.ServerMode.UniverseLedgerService.RecordCabinCreated(craftGo);
 				return true;
+			}
 			RocketSyncRunner.Ensure();
 			var door = CurrentDoor;
 			var pending = FindPendingFor(craftGo, door);
@@ -206,6 +214,8 @@ namespace ONI_Together.Rockets
 				case InteriorAction.AlreadyPresent:
 					if (deferred != null)
 						Deferred.Remove(deferred);
+					if (door != null && !door.HasTargetWorld() && FindInteriorDoor(a.Spec.WorldId) != null)
+						door.PairWithInteriorDoor();
 					AlreadyPresent++;
 					return true;
 				case InteriorAction.WaitForDoor:
@@ -220,8 +230,19 @@ namespace ONI_Together.Rockets
 					Problem($"gave up on {a.Spec} for craft {a.CraftNetId}: {action}");
 					return true;
 				case InteriorAction.Conflict:
-					Conflicts++;
-					Problem($"{a.Spec} for craft {a.CraftNetId} conflicts with a world here (door world {(door != null ? door.targetWorldId : -1)})");
+					if (pending.ConflictAttempts == 0)
+						Conflicts++;
+					if (InteriorPlanner.ShouldRetryConflict(pending.ConflictAttempts, door != null))
+					{
+						pending.ConflictAttempts++;
+						float delay = InteriorPlanner.ConflictRetryDelay(pending.ConflictAttempts);
+						pending.NextTry = Time.unscaledTime + delay;
+						if (pending.ConflictAttempts == 1)
+							Problem($"{a.Spec} for craft {a.CraftNetId} conflicts with a world here (door world {(door != null ? door.targetWorldId : -1)}); retrying with backoff");
+						return false;
+					}
+					GaveUp++;
+					Problem($"gave up after {pending.ConflictAttempts} conflict retries on {a.Spec} for craft {a.CraftNetId} (door world {(door != null ? door.targetWorldId : -1)})");
 					return true;
 				default:
 					Rejected++;

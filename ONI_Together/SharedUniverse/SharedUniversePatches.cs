@@ -24,6 +24,7 @@ namespace ONI_Together.SharedUniverse
 				__instance.gameObject.AddOrGet<PodMailState>();
 				__instance.gameObject.AddOrGet<PodMailLedgerState>();
 				__instance.gameObject.AddOrGet<WorldTimelineState>();
+				__instance.gameObject.AddOrGet<UniverseAuthorityStateV1>();
 			}
 		}
 

@@ -302,6 +302,61 @@ namespace ONI_Together.SharedUniverse
 				return false;
 			}
 
+			// Fast Stage 2A P40<->P41 cross-schema splice gate BEFORE saving PreReload:
+			// Refuse local splice immediately when historical checkpoint lacks UniverseAuthorityStateV1 or has mismatched SchemaVersion.
+			int liveExpectedAuthVersion = UniverseAuthorityStateV1.Instance != null
+				? Math.Max(UniverseAuthorityModel.CurrentSchemaVersion, UniverseAuthorityStateV1.Instance.schemaVersion)
+				: UniverseAuthorityModel.CurrentSchemaVersion;
+			bool histHasAuth = SingleWorldSaveSplicer.TryReadAuthoritySchemaVersion(histDoc, out int histAuthVersion);
+			if (!histHasAuth || histAuthVersion != liveExpectedAuthVersion)
+			{
+				string schemaReason = !histHasAuth
+					? $"当前存档使用宇宙权威架构 v{liveExpectedAuthVersion}，但目标历史检查点属于旧版架构（P40，缺少 UniverseAuthorityStateV1），禁止跨版本局部拼接，请使用 Tier 3 全宇宙回档。"
+					: $"当前存档宇宙权威架构版本 (v{liveExpectedAuthVersion}) 与历史检查点 (v{histAuthVersion}) 不一致，禁止跨版本局部拼接，请使用 Tier 3 全宇宙回档。";
+				var schemaPlan = RollbackPlanner.Plan(new RollbackPlanRequest
+				{
+					FullUniverseRequested = false,
+					TargetWorldId = resolvedWorld,
+					TargetWorldName = PodMailState.WorldName(resolvedWorld),
+					RequesterKey = requesterKey ?? string.Empty,
+					TargetWorldOwnerKey = owner,
+					IsHost = isHost,
+					HasAuthoritySchemaMismatch = true,
+					AuthoritySchemaMismatchReason = schemaReason,
+					TargetCheckpointUtcTicks = UniverseLedgerService.ResolveCheckpointUtcTicks(histPath),
+					TargetCheckpointGameTime = histGlobalTime,
+					CurrentlyOfflineFloors = UniverseLedgerService.GetActiveOfflineFloors(),
+				});
+				message = $"单星回档被安全校验拦截：\n{schemaPlan.Reason}";
+				DebugConsole.LogWarning($"[WorldRollback] Cross-schema P40<->P41 gate refused w{resolvedWorld} -> {safeName}: {schemaPlan.Reason}");
+				return false;
+			}
+
+			// Fast Stage 1 planner pre-check BEFORE saving PreReload: avoid creating/discarding a snapshot when
+			// ledger already proves a cross-epoch topology boundary or coverage gap for this world.
+			bool hasCrossEpochBoundary = UniverseLedgerService.HasCrossEpochBoundaryForWorld(resolvedWorld, histGlobalTime, histPath);
+			bool hasCoverageGap = UniverseLedgerService.HasCoverageGapForWorld(resolvedWorld, histGlobalTime, histPath);
+			if (hasCrossEpochBoundary || hasCoverageGap)
+			{
+				var earlyPlan = RollbackPlanner.Plan(new RollbackPlanRequest
+				{
+					FullUniverseRequested = false,
+					TargetWorldId = resolvedWorld,
+					TargetWorldName = PodMailState.WorldName(resolvedWorld),
+					RequesterKey = requesterKey ?? string.Empty,
+					TargetWorldOwnerKey = owner,
+					IsHost = isHost,
+					HasCrossEpochBoundary = hasCrossEpochBoundary,
+					HasCoverageGap = hasCoverageGap,
+					TargetCheckpointUtcTicks = UniverseLedgerService.ResolveCheckpointUtcTicks(histPath),
+					TargetCheckpointGameTime = histGlobalTime,
+					CurrentlyOfflineFloors = UniverseLedgerService.GetActiveOfflineFloors(),
+				});
+				message = $"单星回档被安全校验拦截：\n{earlyPlan.Reason}";
+				DebugConsole.LogWarning($"[WorldRollback] Early planner refused w{resolvedWorld} -> {safeName} (crossEpoch={hasCrossEpochBoundary}, coverageGap={hasCoverageGap}): {earlyPlan.Reason}");
+				return false;
+			}
+
 			// Mail that arrived since the checkpoint is on both sides of this planet's border: the other planet keeps its state, so
 			// what was sent comes back here a second time and what was received is gone. Say so once; asking again goes ahead.
 			var mailCrossed = PodMailLedgerState.Instance != null
@@ -341,6 +396,7 @@ namespace ONI_Together.SharedUniverse
 				double liveGlobalTime = RocketSaveRules.Clock(liveDoc);
 				double timeDeltaT1MinusT0 = liveGlobalTime - histGlobalTime;
 				OwnerCluster cluster = null;
+				string clusterBlockReason = null;
 				if (HasRocketRecords(liveDoc) || HasRocketRecords(histDoc))
 				{
 					IsSplicingSave = true;
@@ -350,8 +406,7 @@ namespace ONI_Together.SharedUniverse
 					}
 					catch (InvalidDataException ex)
 					{
-						message = $"单星回档被安全校验拦截：\n{ex.Message}";
-						return false;
+						clusterBlockReason = ex.Message;
 					}
 					finally
 					{
@@ -359,6 +414,50 @@ namespace ONI_Together.SharedUniverse
 						LoadKSerializationDirectory(liveDoc.DirectoryRawBytes);
 					}
 				}
+
+				bool isHomeWorld = WorldTimelineService.IsClaimableHomeWorld(resolvedWorld);
+				bool hasAnyRocketOnTargetWorld = cluster?.HasRockets == true
+					|| cluster?.HasForeignDockedRocket == true
+					|| LiveWorldSwapService.HasRocketOnWorld(rect, out _);
+				bool authSchemaCompatible = SingleWorldSaveSplicer.CheckAuthoritySchemaCompatibleForSplice(
+					liveDoc, histDoc, requireBothPresent: true, out string authSchemaErr);
+
+				var planReq = new RollbackPlanRequest
+				{
+					FullUniverseRequested = false,
+					TargetWorldId = resolvedWorld,
+					TargetWorldName = PodMailState.WorldName(resolvedWorld),
+					RequesterKey = requesterKey ?? string.Empty,
+					TargetWorldOwnerKey = owner,
+					IsHost = isHost,
+					IsClaimableHomeWorld = isHomeWorld,
+					IsModuleInterior = world.IsModuleInterior,
+					LiveSwapEnabled = true,
+					HasActiveReloadOrSwap = QuickCheckpointService.IsReloading || GameServerHardSync.IsHardSyncInProgress || LiveWorldSwapService.IsSwapInProgress,
+					HasWorldSwapLock = LiveWorldSwapService.IsWorldLockedForSwap(resolvedWorld),
+					HasOwnedRockets = cluster?.HasRockets == true,
+					HasAnyRocketOnTargetWorld = hasAnyRocketOnTargetWorld,
+					HasForeignDockedRocket = cluster?.HasForeignDockedRocket == true,
+					HasCrossEpochBoundary = hasCrossEpochBoundary,
+					HasCoverageGap = hasCoverageGap,
+					HasAuthoritySchemaMismatch = !authSchemaCompatible,
+					AuthoritySchemaMismatchReason = authSchemaErr ?? string.Empty,
+					TargetCheckpointUtcTicks = UniverseLedgerService.ResolveCheckpointUtcTicks(histPath),
+					TargetCheckpointGameTime = histGlobalTime,
+					LiveGameTime = liveGlobalTime,
+					CurrentlyOfflineFloors = UniverseLedgerService.GetActiveOfflineFloors(),
+				};
+				if (!string.IsNullOrEmpty(clusterBlockReason))
+					planReq.StructuralBlockReasons.Add(clusterBlockReason);
+
+				var plan = RollbackPlanner.Plan(planReq);
+				if (plan.Tier == RollbackTier.Blocked || plan.Tier == RollbackTier.Tier3FullUniverse)
+				{
+					message = $"单星回档被安全校验拦截：\n{plan.Reason}";
+					DebugConsole.LogWarning($"[WorldRollback] Planner refused single-world rollback for w{resolvedWorld} -> {safeName} (tier={plan.Tier}): {plan.Reason}");
+					return false;
+				}
+
 				IReadOnlyList<WorldRect> worlds = cluster?.Worlds ?? new[] { rect };
 				if (resolvedWorld != worldId)
 				{
@@ -385,6 +484,8 @@ namespace ONI_Together.SharedUniverse
 					MinNewInstanceId = KPrefabID.NextUniqueID,
 					IsSimCellOccupierPrefab = tag => Assets.GetPrefab(tag)?.GetComponent<SimCellOccupier>() != null,
 					IsClusterGridEntityPrefab = tag => Assets.GetPrefab(tag)?.GetComponent<ClusterGridEntity>() != null,
+					IsProvenBornInTargetWorld = dupeId => UniverseLedgerService.IsProvenBornInTargetWorld(dupeId, resolvedWorld, histPath),
+					RequireAuthoritySchemaMatch = true,
 					ReadMinionStorageTargetIds = ReadMinionStorageTargetIdsWithKlei,
 					ValidatePodMailConflict = ValidatePodMailConflictWithKlei,
 					SplicePrefixSectionWithMinUniqueId = (liveDir, histDir, livePrefix, histPrefix, minNextUniqueId) =>
@@ -404,19 +505,12 @@ namespace ONI_Together.SharedUniverse
 				if (resolvedWorld != worldId) subject += $"（含内舱 w{worldId}）";
 				string overlayLabel = $"单星回档{subject} → {cpLabel}（其他星球保留）";
 
-				// Fast-path check for zero-disruption live in-place Home Planet rollback:
+				// Fast-path check for zero-disruption live in-place Home Planet rollback (governed by unified RollbackPlanner):
 				// SKIP the expensive ~5.5s full-cluster Splice() & disk write on the hot path! Validate cross-world
 				// invariants + build ONLY Planet W's compact payload directly, and run Splice() lazily ONLY if an
 				// emergency fallback reload is ever required.
-				bool isHomeWorld = WorldTimelineService.IsClaimableHomeWorld(resolvedWorld);
-				bool eligibleForLiveSwap = LiveWorldSwapRules.CanUseLiveSwap(
-					isHomeWorld: isHomeWorld,
-					isModuleInterior: world.IsModuleInterior,
-					hasCrossWorldConflicts: false,
-					hasRocketOnWorld: cluster?.HasRockets == true || LiveWorldSwapService.HasRocketOnWorld(rect, out _),
-					liveSwapEnabled: true,
-					hasActiveReloadOrSwap: QuickCheckpointService.IsReloading || GameServerHardSync.IsHardSyncInProgress || LiveWorldSwapService.IsSwapInProgress,
-					out string liveFallbackReason);
+				bool eligibleForLiveSwap = plan.Tier == RollbackTier.Tier1LiveSwap;
+				string liveFallbackReason = plan.Reason;
 
 				if (eligibleForLiveSwap)
 				{
@@ -427,7 +521,8 @@ namespace ONI_Together.SharedUniverse
 						options.TargetWorld,
 						options.LiveInteriorParentByWorld,
 						options.HistoricalInteriorParentByWorld,
-						options.ReadMinionStorageTargetIds, cluster, options.WorldNameAt);
+						options.ReadMinionStorageTargetIds, cluster, options.WorldNameAt,
+						options.IsProvenBornInTargetWorld);
 
 					if (options.ValidatePodMailConflict != null)
 					{
@@ -487,6 +582,7 @@ namespace ONI_Together.SharedUniverse
 
 						if (LiveWorldSwapService.TryStartHostLiveSwap(swapPayload, extract.LiveOwnedPrefabCounts, lazyBuildFallbackSplicedSave, liveBackup.FullPath, overlayLabel, out string swapErr))
 						{
+							UniverseLedgerService.RecordRollbackExecuted(RollbackTier.Tier1LiveSwap, resolvedWorld, safeName, requesterKey);
 							message = $"正在无感热回档母星「{worldName}」（其他星球不受影响）...";
 							AnnounceCrossedItems(extract.CrossedItems, worldName);
 							return true;
@@ -514,9 +610,11 @@ namespace ONI_Together.SharedUniverse
 						: SingleWorldSaveSplicer.SpliceDocuments(liveDoc, histDoc, options);
 					if (spliceResult.Success && cluster?.HasRockets == true)
 					{
-						var expected = RocketSaveRules.Crew(liveDoc.Ksav);
-						expected.ExceptWith(spliceResult.ConflictReport.LiveWorldDupeIds);
-						expected.UnionWith(spliceResult.ConflictReport.HistoricalWorldDupeIds);
+						var expected = RocketSaveRules.BuildExpectedCrewAfterSplice(
+							RocketSaveRules.Crew(liveDoc.Ksav),
+							spliceResult.ConflictReport.LiveWorldDupeIds,
+							spliceResult.ConflictReport.HistoricalWorldDupeIds,
+							options.IsProvenBornInTargetWorld);
 						var output = SingleWorldSaveSplicer.Parse(spliceResult.OutputSaveBytes);
 						var map = ReadRocketSave(output);
 						if (!cluster.OutputWorldIds.SetEquals(map.Worlds.Keys))
@@ -559,6 +657,11 @@ namespace ONI_Together.SharedUniverse
 					return false;
 				}
 
+				UniverseLedgerService.RecordRollbackExecuted(
+					cluster?.HasRockets == true ? RollbackTier.Tier2ClusterSplice : RollbackTier.Tier1ColdSplice,
+					resolvedWorld,
+					safeName,
+					requesterKey);
 				AnnounceCrossedItems(spliceResult.CrossedItems, worldName);
 				message = $"已开始回档{subject}，全员预计重载约 5 秒。";
 				return true;
@@ -697,8 +800,15 @@ namespace ONI_Together.SharedUniverse
 						throw new InvalidDataException($"火箭 (ID={id}) 的内舱不完整，请选用建造或拆除完成后的检查点。");
 					craft.Interior = cabinRect;
 				}
-				save.LinkRocket(craft, parts, selector.m_prevLaunchPad?.id ?? -1,
-					asteroids.TryGetValue(selector.PreviousDestination, out int departure) ? departure : -1);
+				int prevPadId = selector.m_prevLaunchPad?.id ?? -1;
+				int prevPlanet = FlyingInteriorRules.HasValidPreviousDestination(
+					craft.LaunchWorlds.Count,
+					prevPadId > 0,
+					selector.PreviousDestination.r,
+					selector.PreviousDestination.q)
+					&& asteroids.TryGetValue(selector.PreviousDestination, out int departure)
+					? departure : -1;
+				save.LinkRocket(craft, parts, prevPadId, prevPlanet);
 			}
 			return save;
 		}
@@ -1087,6 +1197,9 @@ namespace ONI_Together.SharedUniverse
 		{
 			try
 			{
+				if (compName == typeof(UniverseAuthorityStateV1).FullName && liveBytes != null && histBytes != null)
+					return SpliceUniverseAuthorityStateBlob(liveDir, histDir, liveBytes, histBytes, worlds);
+
 				foreach (var rect in worlds)
 				{
 					if (compName == "SolidConduitSerializer")
@@ -1106,6 +1219,42 @@ namespace ONI_Together.SharedUniverse
 			{
 				LoadKSerializationDirectory(liveDir);
 			}
+		}
+
+		private static byte[] SpliceUniverseAuthorityStateBlob(
+			byte[] liveDir,
+			byte[] histDir,
+			byte[] liveBytes,
+			byte[] histBytes,
+			IReadOnlyList<WorldRect> worlds)
+		{
+			LoadKSerializationDirectory(liveDir);
+			var live = DeserializeTypelessBlob<UniverseAuthorityStateV1>(liveBytes);
+			LoadKSerializationDirectory(histDir);
+			var hist = DeserializeTypelessBlob<UniverseAuthorityStateV1>(histBytes);
+			LoadKSerializationDirectory(liveDir);
+			if (ReferenceEquals(live, null) || ReferenceEquals(hist, null))
+				return liveBytes;
+
+			var targetIds = new List<int>(worlds.Count);
+			for (int i = 0; i < worlds.Count; i++)
+				targetIds.Add(worlds[i].WorldId);
+
+			var liveAuth = new UniverseAuthorityModel();
+			liveAuth.Restore(UniverseAuthorityStateV1.ReadAuthorityData(live));
+			var histAuth = new UniverseAuthorityModel();
+			histAuth.Restore(UniverseAuthorityStateV1.ReadAuthorityData(hist));
+			var mergedAuth = UniverseAuthorityModel.SpliceForWorlds(liveAuth, histAuth, targetIds);
+
+			var liveClocks = new FlightClockModel();
+			liveClocks.Restore(UniverseAuthorityStateV1.ReadFlightClockData(live));
+			var histClocks = new FlightClockModel();
+			histClocks.Restore(UniverseAuthorityStateV1.ReadFlightClockData(hist));
+			var mergedClocks = FlightClockModel.SpliceForWorlds(liveClocks, histClocks, targetIds);
+
+			UniverseAuthorityStateV1.WriteAuthorityData(live, mergedAuth.Capture());
+			UniverseAuthorityStateV1.WriteFlightClockData(live, mergedClocks.Capture());
+			return SerializeTypelessBlob(live);
 		}
 
 		private static byte[] SpliceEntombedItems(byte[] liveDir, byte[] histDir, byte[] liveBytes, byte[] histBytes, WorldRect rect, int gridWidth)

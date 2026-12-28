@@ -134,6 +134,40 @@ namespace ONI_Together.Rockets
 				SkipOnClient() && !SharedUniverse.WorldTimelineService.LaunchBlocked(__instance);
 		}
 
+		/// <summary>
+		/// Runs ONLY on real liftoff (after Clustercraft.Launch validates CheckReadyToLaunch / destination / automated)
+		/// for both crewed and unmanned RoboPilotModule rockets, while CurrentPad is still intact.
+		/// </summary>
+		[HarmonyPatch(typeof(CraftModuleInterface), nameof(CraftModuleInterface.DoLaunch))]
+		internal static class CraftModuleInterface_DoLaunch_Patch
+		{
+			public static void Prefix(CraftModuleInterface __instance)
+			{
+				if (!MultiplayerSession.IsHostInSession || __instance == null)
+					return;
+				var craft = __instance.GetComponent<Clustercraft>();
+				var pad = RocketCraftStateSync.StackReady(__instance) ? __instance.CurrentPad : null;
+				int depWorld = pad != null ? pad.GetMyWorldId() : -1;
+				ONI_Together.ServerMode.UniverseLedgerService.OnRocketLaunching(craft);
+				SharedUniverse.UniverseAuthorityStateV1.Instance?.OnRocketLaunched(craft, depWorld);
+			}
+		}
+
+		[HarmonyPatch(typeof(CraftModuleInterface), nameof(CraftModuleInterface.DoLand))]
+		internal static class CraftModuleInterface_DoLand_Patch
+		{
+			public static void Prefix(CraftModuleInterface __instance, LaunchPad pad)
+			{
+				if (MultiplayerSession.IsHostInSession && __instance != null)
+				{
+					var craft = __instance.GetComponent<Clustercraft>();
+					ONI_Together.ServerMode.UniverseLedgerService.OnRocketLanding(craft, pad);
+					SharedUniverse.UniverseAuthorityStateV1.Instance?.OnRocketLanded(craft, pad != null ? pad.GetMyWorldId() : -1);
+					SharedUniverse.UniverseAuthorityNetworkBridge.OnRocketLandedArrival(craft, pad);
+				}
+			}
+		}
+
 		[HarmonyPatch(typeof(ClusterManager), nameof(ClusterManager.UnregisterWorldContainer))]
 		internal static class UnregisterInterior
 		{
@@ -147,6 +181,25 @@ namespace ONI_Together.Rockets
 		[HarmonyPatch(typeof(ClustercraftExteriorDoor), "OnLand")]
 		internal static class CabinLanded
 		{
+			public static bool Prefix(ClustercraftExteriorDoor __instance)
+			{
+				if (__instance == null)
+					return false;
+				// A-02: on a client whose exterior door has not finished pairing with its interior door yet,
+				// ClustercraftExteriorDoor.OnLand calls GetTargetWorld() -> null targetDoor NRE inside a state-machine
+				// Enter callback, which sets static StateMachine.Instance.error = true and halts all state machines.
+				if (MultiplayerSession.IsClient && !__instance.HasTargetWorld())
+				{
+					var nav = __instance.GetComponent<NavTeleporter>();
+					if (nav != null)
+						nav.EnableTwoWayTarget(true);
+					RocketInteriorSync.DoorGuards++;
+					DebugTools.DebugConsole.LogWarning($"[Rockets] Skipped ClustercraftExteriorDoor.OnLand on client: unpaired door (targetWorldId={__instance.targetWorldId})");
+					return false;
+				}
+				return true;
+			}
+
 			public static void Postfix(ClustercraftExteriorDoor __instance)
 			{
 				if (__instance != null && __instance.HasTargetWorld())
@@ -157,10 +210,43 @@ namespace ONI_Together.Rockets
 		[HarmonyPatch(typeof(ClustercraftExteriorDoor), "OnLaunch")]
 		internal static class CabinLaunched
 		{
-			public static void Postfix(ClustercraftExteriorDoor __instance)
+			public static bool Prefix(ClustercraftExteriorDoor __instance, out int __state)
+			{
+				__state = -1;
+				if (__instance == null)
+					return false;
+				if (MultiplayerSession.IsClient && !__instance.HasTargetWorld())
+				{
+					var nav = __instance.GetComponent<NavTeleporter>();
+					if (nav != null)
+					{
+						nav.EnableTwoWayTarget(false);
+						nav.Deregister();
+					}
+					RocketInteriorSync.DoorGuards++;
+					DebugTools.DebugConsole.LogWarning($"[Rockets] Skipped ClustercraftExteriorDoor.OnLaunch on client: unpaired door (targetWorldId={__instance.targetWorldId})");
+					return false;
+				}
+				// Capture the departure planet BEFORE OnLaunch overwrites targetWorld.ParentWorldId with targetWorld.id!
+				if (__instance.HasTargetWorld())
+				{
+					var target = __instance.GetTargetWorld();
+					if (target != null && target.ParentWorldId >= 0 && target.ParentWorldId != target.id && target.ParentWorldId != ClusterManager.INVALID_WORLD_IDX)
+						__state = target.ParentWorldId;
+				}
+				if (__state < 0)
+				{
+					int doorWorld = __instance.GetMyWorldId();
+					if (doorWorld >= 0 && doorWorld != ClusterManager.INVALID_WORLD_IDX)
+						__state = doorWorld;
+				}
+				return true;
+			}
+
+			public static void Postfix(ClustercraftExteriorDoor __instance, int __state)
 			{
 				if (__instance != null && __instance.HasTargetWorld())
-					SharedUniverse.WorldTimelineService.OnCabinFlightChanged(__instance.GetTargetWorld(), true);
+					SharedUniverse.WorldTimelineService.OnCabinFlightChanged(__instance.GetTargetWorld(), true, __state);
 			}
 		}
 
@@ -194,7 +280,7 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ClusterTraveler __instance) =>
 				__instance != null && !IsClientBlockedHazardTraveler(__instance)
-				&& (HostOnly() || (__instance.GetComponent<Clustercraft>() == null && __instance.GetComponent<RailGunPayload>() == null));
+				&& (HostOnly() || (__instance.GetComponent<Clustercraft>() == null && __instance.GetSMI<RailGunPayload.StatesInstance>() == null));
 		}
 
 		/// <summary>
@@ -206,7 +292,7 @@ namespace ONI_Together.Rockets
 		{
 			public static bool Prefix(ClusterTraveler __instance) =>
 				__instance != null && !IsClientBlockedHazardTraveler(__instance)
-				&& (HostOnly() || (__instance.GetComponent<Clustercraft>() == null && __instance.GetComponent<RailGunPayload>() == null));
+				&& (HostOnly() || (__instance.GetComponent<Clustercraft>() == null && __instance.GetSMI<RailGunPayload.StatesInstance>() == null));
 		}
 
 		/// <summary>The engine's exhaust (SimMessages.EmitMass, heat, pad germs) during launch and landing: cells come from the host.</summary>

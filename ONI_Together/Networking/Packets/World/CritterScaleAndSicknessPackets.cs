@@ -361,7 +361,7 @@ namespace ONI_Together.Networking.Packets.World
 			CritterScaleAndSicknessSyncManager.ApplyClientTelescopeMarker(
 				key,
 				Active,
-				new AxialI(TargetQ, TargetR),
+				new AxialI(TargetR, TargetQ),
 				MeteorShowerNetId);
 		}
 	}

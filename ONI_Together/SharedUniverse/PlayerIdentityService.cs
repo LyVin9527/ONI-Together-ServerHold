@@ -43,6 +43,8 @@ namespace ONI_Together.SharedUniverse
 
 			if (result.DisplacedKey != null)
 				DebugConsole.Log($"[SharedUniverse] Connection {connectionId} was still bound to {PlayerKey.Abbreviate(result.DisplacedKey)}; marked offline.");
+			if (!string.IsNullOrEmpty(result.Key))
+				ONI_Together.ServerMode.UniverseLedgerService.OnPlayerReconnected(result.Key, displayName);
 		}
 
 		/// <summary>HOST: binds the local player (listen server) so it shows up beside the clients.</summary>

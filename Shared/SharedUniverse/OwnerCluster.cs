@@ -110,6 +110,8 @@ namespace Shared.SharedUniverse
         public OwnerWorlds Historical { get; }
         public IReadOnlyList<WorldRect> Worlds => Live.Rects;
         public bool HasRockets => Live.HasRocket || Historical.HasRocket;
+        /// <summary>True whenever any non-owned/foreign rocket is docked on the target world in T0 or T1 (even with SameStack).</summary>
+        public bool HasForeignDockedRocket { get; private set; }
         public readonly HashSet<int> OutputWorldIds = new HashSet<int>();
 
         private OwnerCluster(WorldRect home)
@@ -140,24 +142,23 @@ namespace Shared.SharedUniverse
                     return true;
                 }
 
-                int Origin(SavedRocket? rocket)
-                {
-                    if (rocket == null) return -1;
-                    int origin = FlyingInteriorRules.Origin(rocket.LaunchWorlds, rocket.OriginWorld);
-                    if (ownerOf == null) return origin;
-                    string? owner = FlyingInteriorRules.OwnerOf(new FlyingInterior(-1,
-                        rocket.Departure < 0 ? null : ownerOf(rocket.Departure),
-                        rocket.Destination < 0 ? null : ownerOf(rocket.Destination),
-                        origin < 0 ? null : ownerOf(origin)));
-                    return owner != null && owner == ownerOf(home.WorldId) ? home.WorldId : origin;
-                }
+                // Scope owned rockets strictly to the target world (home.WorldId) — NEVER merge all rockets across
+                // a player's other owned planets (e.g. rolling back secondary C must never touch or delete rockets on
+                // Home A, and rolling back Home A must never touch rockets based on C).
+                int Origin(SavedRocket? rocket) =>
+                    rocket == null ? -1 : FlyingInteriorRules.Origin(rocket.LaunchWorlds, rocket.OriginWorld);
+
                 int a = Origin(now), b = Origin(then);
                 bool owned = a == home.WorldId || b == home.WorldId;
                 bool atHome = now?.Dock == home.WorldId || then?.Dock == home.WorldId;
                 if ((owned || atHome) && now != null && then != null && now.NetId != 0 && then.NetId != 0 && now.NetId != then.NetId)
                     throw new InvalidDataException($"火箭编号 (ID={id}) 已复用，请选择同一艘火箭的检查点。");
-                if (!owned && atHome && !SameStack())
-                    throw new InvalidDataException($"其他玩家的火箭 (ID={id}) 在本星的停靠位置或模块已变化，请换用其他检查点。");
+                if (!owned && atHome)
+                {
+                    if (!SameStack())
+                        throw new InvalidDataException($"其他玩家的火箭 (ID={id}) 在本星的停靠位置或模块已变化，请换用其他检查点。");
+                    plan.HasForeignDockedRocket = true;
+                }
                 if (owned)
                 {
                     if ((a >= 0 && a != home.WorldId) || (b >= 0 && b != home.WorldId))
@@ -166,6 +167,12 @@ namespace Shared.SharedUniverse
                     {
                         if (!SameStack())
                             throw new InvalidDataException($"检查点中的火箭 (ID={id}) 停在其他星球，请选择返航后的检查点。");
+                        owned = false;
+                    }
+                    if (now != null && now.Dock >= 0 && now.Dock != home.WorldId)
+                    {
+                        if (!SameStack())
+                            throw new InvalidDataException($"当前火箭 (ID={id}) 停在其他星球，无法安全单星回档，请先返航或使用全宇宙回档。");
                         owned = false;
                     }
                     if (!Nullable.Equals(now?.Interior, then?.Interior))

@@ -3,10 +3,26 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { BackupItem, SaveMeta, SaveServerSettings } from './types.js';
-import { writeFileAtomic } from './config.js';
+import { writeJsonAtomic } from './config.js';
 import { SaveDbPool } from './db.js';
 import { parseOniSaveHeaderFromBuffer, parseOniSaveHeaderFromFile, type ParsedSaveHeader } from './savParser.js';
-import { isForbiddenIdentityFile, safeExtractSaveZip } from './zipUtil.js';
+import {
+  copyFileAtomic,
+  copySaveWithSidecars,
+  deleteSaveWithSidecars,
+  isAllowedColonyFile,
+  isForbiddenIdentityFile,
+  isWorkOrTempFile,
+  listExistingSidecars,
+  ownerSavNameForSidecar,
+  parseCheckpointFilename,
+  parseJsonBomSafe,
+  pruneOrphanedSidecars,
+  readCheckpointBarrierMeta,
+  readCheckpointTimelineMeta,
+  renameSaveWithSidecars,
+} from './sidecars.js';
+import { safeExtractSaveZip, type ZipWriteEntry } from './zipUtil.js';
 
 export const MAX_COLONY_NAME_LENGTH = 40;
 
@@ -124,7 +140,7 @@ export class SaveLibrary {
       const metaPath = path.join(this.savesRoot, d.name, 'meta.json');
       if (!fs.existsSync(metaPath)) continue;
       try {
-        const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as SaveMeta;
+        const parsed = parseJsonBomSafe<SaveMeta>(fs.readFileSync(metaPath, 'utf8'));
         if (parsed && parsed.id) {
           metas.push(parsed);
         }
@@ -144,7 +160,7 @@ export class SaveLibrary {
     try {
       const metaPath = this.getMetaPath(saveId);
       if (!fs.existsSync(metaPath)) return null;
-      return JSON.parse(fs.readFileSync(metaPath, 'utf8')) as SaveMeta;
+      return parseJsonBomSafe<SaveMeta>(fs.readFileSync(metaPath, 'utf8'));
     } catch {
       return null;
     }
@@ -155,7 +171,7 @@ export class SaveLibrary {
     fs.mkdirSync(dir, { recursive: true });
     fs.mkdirSync(this.getSaveFilesDir(meta.id), { recursive: true });
     fs.mkdirSync(this.getLogsDir(meta.id), { recursive: true });
-    writeFileAtomic(this.getMetaPath(meta.id), JSON.stringify(meta, null, 2) + '\n');
+    writeJsonAtomic(this.getMetaPath(meta.id), meta);
   }
 
   public createSaveRecord(params: {
@@ -265,13 +281,17 @@ export class SaveLibrary {
       if (strippedFiles.length > 0) {
         warnings.push(`出于安全隔离考虑，已自动剔除个人身份文件: ${strippedFiles.join(', ')}`);
       }
+      this.pruneCheckpointOrphansRecursive(stagingDir);
 
-      const candidateSavs = extracted.savFiles.filter(
-        (rel) =>
-          !rel.toLowerCase().includes('backups/') &&
-          !rel.toLowerCase().includes('oni_together_checkpoints/') &&
-          !rel.toLowerCase().endsWith('.tmp.sav'),
-      );
+      const candidateSavs = extracted.savFiles.filter((rel) => {
+        const lower = rel.toLowerCase();
+        return (
+          !lower.includes('backups/') &&
+          !lower.includes('oni_together_checkpoints/') &&
+          !lower.includes('universeledger/') &&
+          !isWorkOrTempFile(rel)
+        );
+      });
 
       if (candidateSavs.length === 0) {
         throw new Error('ZIP 压缩包中未找到有效的殖民地 .sav 存档文件');
@@ -315,6 +335,26 @@ export class SaveLibrary {
 
     const stat = fs.statSync(resolved);
     if (stat.isFile()) {
+      if (resolved.toLowerCase().endsWith('.sav')) {
+        const stagingId = `local_sav_${crypto.randomBytes(6).toString('hex')}`;
+        const stagingDir = path.join(this.savesRoot, `.staging_${stagingId}`);
+        fs.mkdirSync(stagingDir, { recursive: true });
+        try {
+          const header = await parseOniSaveHeaderFromFile(resolved);
+          const colonyFolder = sanitizeFolderName(
+            header.baseName || path.basename(resolved, '.sav'),
+            'ImportedColony',
+          );
+          const destFolder = path.join(stagingDir, colonyFolder);
+          fs.mkdirSync(destFolder, { recursive: true });
+          const primarySavPath = path.join(destFolder, `${colonyFolder}.sav`);
+          copySaveWithSidecars(resolved, primarySavPath, { includePng: true });
+          return this.finalizeImport(stagingDir, primarySavPath, header, [], 0, [], opts);
+        } catch (err) {
+          fs.rmSync(stagingDir, { recursive: true, force: true });
+          throw err;
+        }
+      }
       return this.importSaveFromUploadedFile(resolved, path.basename(resolved), opts);
     }
 
@@ -322,7 +362,7 @@ export class SaveLibrary {
       throw new Error('本地路径既不是文件也不是文件夹');
     }
 
-    // Colony folder import: copy .sav, .png, auto_save/, oni_together_checkpoints/ while excluding player_key.txt!
+    // Colony folder import: copy .sav, sidecars (.timeline.bin/.barrier.json/.sav.bak/.png), auto_save/, oni_together_checkpoints/, UniverseLedger/ while excluding player_key.txt!
     const stagingId = `local_${crypto.randomBytes(6).toString('hex')}`;
     const stagingDir = path.join(this.savesRoot, `.staging_${stagingId}`);
     fs.mkdirSync(stagingDir, { recursive: true });
@@ -330,7 +370,7 @@ export class SaveLibrary {
     try {
       const entries = fs.readdirSync(resolved, { withFileTypes: true });
       const topSavs = entries
-        .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.sav') && !e.name.toLowerCase().endsWith('.tmp.sav'))
+        .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.sav') && !isWorkOrTempFile(e.name))
         .map((e) => ({
           name: e.name,
           full: path.join(resolved, e.name),
@@ -366,19 +406,17 @@ export class SaveLibrary {
           const dstPath = path.join(dst, entry.name);
           if (entry.isDirectory()) {
             copyRecursiveFiltered(srcPath, dstPath, rel);
-          } else if (entry.isFile()) {
-            const ext = path.extname(entry.name).toLowerCase();
-            if (ext === '.sav' || ext === '.png' || ext === '.json') {
-              fs.copyFileSync(srcPath, dstPath);
-              if (ext === '.sav' && rel.toLowerCase().includes('oni_together_checkpoints/')) {
-                checkpointCount++;
-              }
+          } else if (entry.isFile() && isAllowedColonyFile(rel)) {
+            copyFileAtomic(srcPath, dstPath);
+            if (entry.name.toLowerCase().endsWith('.sav') && rel.toLowerCase().includes('oni_together_checkpoints/')) {
+              checkpointCount++;
             }
           }
         }
       };
 
       copyRecursiveFiltered(resolved, targetColonyDir, '');
+      this.pruneCheckpointOrphansRecursive(targetColonyDir);
       if (strippedFiles.length > 0) {
         warnings.push(`已自动跳过个人身份文件: ${strippedFiles.join(', ')}`);
       }
@@ -477,7 +515,7 @@ export class SaveLibrary {
         const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
         if (entry.isDirectory()) {
           walk(full, rel);
-        } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.sav') && !entry.name.toLowerCase().endsWith('.tmp.sav')) {
+        } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.sav') && !isWorkOrTempFile(entry.name)) {
           const stat = fs.statSync(full);
           const relLower = rel.toLowerCase();
           let kind: BackupItem['kind'] = 'backup';
@@ -486,49 +524,28 @@ export class SaveLibrary {
           let cyclePercent: number | undefined;
           let tag: string | undefined;
           let worlds: BackupItem['worlds'];
+          const barrier = readCheckpointBarrierMeta(full) ?? undefined;
+          const sidecarPaths = listExistingSidecars(full, { includePng: false });
+          const sidecars = sidecarPaths.length > 0 ? sidecarPaths.map((p) => path.basename(p)) : undefined;
 
           if (relLower === activeNorm) {
             kind = 'active';
           } else if (relLower.includes('oni_together_checkpoints/')) {
-            const lowerFile = entry.name.toLowerCase();
-            if (lowerFile.startsWith('cp_auto_')) kind = 'checkpoint_auto';
-            else if (lowerFile.startsWith('cp_manual_')) kind = 'checkpoint_manual';
-            else if (lowerFile.startsWith('cp_prereload_')) kind = 'checkpoint_prereload';
-            else kind = 'checkpoint';
+            const parsedName = parseCheckpointFilename(entry.name);
+            kind = parsedName.kind;
+            cycle = parsedName.cycle;
+            cyclePercent = parsedName.cyclePercent;
 
-            const cpMatch = entry.name.match(/c(\d+)(?:p(\d+))?/i);
-            if (cpMatch) {
-              cycle = Number(cpMatch[1]);
-              if (cpMatch[2]) cyclePercent = Number(cpMatch[2]);
-            }
-
-            // Try reading CheckpointTimelineMeta sidecar (<file>.timeline.json or <stem>.timeline.json)
-            const sidecarCandidates = [
-              `${full}.timeline.json`,
-              full.replace(/\.sav$/i, '.timeline.json'),
-              full.replace(/\.sav$/i, '.json'),
-            ];
-            for (const sc of sidecarCandidates) {
-              if (fs.existsSync(sc)) {
-                try {
-                  const scData = JSON.parse(fs.readFileSync(sc, 'utf8')) as Record<string, unknown>;
-                  if (typeof scData.GlobalCycle === 'number') cycle = scData.GlobalCycle;
-                  if (typeof scData.GlobalCyclePercent === 'number') cyclePercent = scData.GlobalCyclePercent;
-                  const wList = (scData.Worlds || scData.worlds) as Array<Record<string, unknown>> | undefined;
-                  if (Array.isArray(wList)) {
-                    worlds = wList.map((w) => ({
-                      worldId: Number(w.WorldId ?? w.worldId ?? 0),
-                      worldName: String(w.WorldName ?? w.worldName ?? ''),
-                      ownerName: String(w.OwnerName ?? w.ownerName ?? ''),
-                      activeCycle: Number(w.ActiveCycle ?? w.activeCycle ?? 0),
-                      activeCyclePercent: Number(w.ActiveCyclePercent ?? w.activeCyclePercent ?? 0),
-                      isPaused: Boolean(w.IsPaused ?? w.isPaused ?? false),
-                    }));
-                  }
-                  break;
-                } catch {
-                  // ignore malformed sidecar
-                }
+            // Prefer real C# binary `.sav.timeline.bin`, falling back to legacy `.timeline.json`/`.json`
+            const timelineMeta = readCheckpointTimelineMeta(full);
+            if (timelineMeta) {
+              if (typeof timelineMeta.cycle === 'number') cycle = timelineMeta.cycle;
+              if (typeof timelineMeta.cyclePercent === 'number') cyclePercent = timelineMeta.cyclePercent;
+              if (timelineMeta.worlds) worlds = timelineMeta.worlds;
+              if (kind === 'checkpoint' && typeof timelineMeta.kindByte === 'number') {
+                if (timelineMeta.kindByte === 0) kind = 'checkpoint_auto';
+                else if (timelineMeta.kindByte === 1) kind = 'checkpoint_manual';
+                else if (timelineMeta.kindByte === 2) kind = 'checkpoint_prereload';
               }
             }
           } else if (relLower.includes('auto_save/')) {
@@ -558,6 +575,8 @@ export class SaveLibrary {
             cyclePercent,
             tag,
             worlds,
+            barrier,
+            sidecars,
           });
         }
       }
@@ -610,28 +629,22 @@ export class SaveLibrary {
 
     const savName = path.basename(activeAbs);
     const destSav = path.join(destDir, savName);
-    fs.copyFileSync(activeAbs, destSav);
+    copySaveWithSidecars(activeAbs, destSav, { includePng: true });
 
-    const pngSrc = activeAbs.replace(/\.sav$/i, '.png');
-    if (fs.existsSync(pngSrc)) {
-      try {
-        fs.copyFileSync(pngSrc, path.join(destDir, path.basename(pngSrc)));
-      } catch {
-        // best effort
-      }
-    }
-
-    const cpSrc = path.join(path.dirname(activeAbs), 'oni_together_checkpoints');
+    const colonyDir = path.dirname(activeAbs);
+    const cpSrc = path.join(colonyDir, 'oni_together_checkpoints');
     if (fs.existsSync(cpSrc) && fs.statSync(cpSrc).isDirectory()) {
       const cpDst = path.join(destDir, 'oni_together_checkpoints');
-      fs.mkdirSync(cpDst, { recursive: true });
-      for (const f of fs.readdirSync(cpSrc)) {
-        if (isForbiddenIdentityFile(f)) continue;
-        const srcF = path.join(cpSrc, f);
-        if (fs.statSync(srcF).isFile()) {
-          fs.copyFileSync(srcF, path.join(cpDst, f));
-        }
-      }
+      this.copyColonyTreeFiltered(cpSrc, cpDst, { onlyIfChanged: false, syncSavSidecars: false });
+      pruneOrphanedSidecars(cpDst);
+    }
+
+    const ledgerSrc = path.join(colonyDir, 'UniverseLedger');
+    if (fs.existsSync(ledgerSrc) && fs.statSync(ledgerSrc).isDirectory()) {
+      this.copyColonyTreeFiltered(ledgerSrc, path.join(destDir, 'UniverseLedger'), {
+        onlyIfChanged: false,
+        syncSavSidecars: false,
+      });
     }
 
     const stat = fs.statSync(destSav);
@@ -672,7 +685,11 @@ export class SaveLibrary {
     const safetyBackup = this.createOfflineBackup(saveId, 'pre_restore');
 
     fs.mkdirSync(path.dirname(activeAbs), { recursive: true });
-    fs.copyFileSync(sourceAbs, activeAbs);
+    copySaveWithSidecars(sourceAbs, activeAbs, {
+      includePng: true,
+      removeStaleSidecars: true,
+      keepExistingPngWhenSourceMissing: true,
+    });
 
     // Refresh metadata from restored .sav header if readable
     try {
@@ -693,6 +710,263 @@ export class SaveLibrary {
     });
 
     return { safetyBackup, meta };
+  }
+
+  /**
+   * Deletes a backup folder or checkpoint/autosave `.sav` together with ALL paired sidecars
+   * (`.sav.timeline.bin`, `.timeline.bin`, `.sav.barrier.json`, `.barrier.json`, `.timeline.json`, `.sav.bak`).
+   * Refuses to delete the active colony `.sav`.
+   */
+  public deleteBackup(saveId: string, relFile: string): { deletedFiles: string[] } {
+    const meta = this.getSaveMeta(saveId);
+    if (!meta) throw new Error(`存档 '${saveId}' 不存在`);
+
+    const targetAbs = this.resolveSafeDownloadPath(saveId, relFile);
+    if (!targetAbs.toLowerCase().endsWith('.sav')) {
+      throw new Error('只能删除 .sav 备份或检查点文件');
+    }
+
+    const activeAbs = this.getActiveSaveAbsolutePath(meta);
+    if (activeAbs && path.resolve(targetAbs).toLowerCase() === path.resolve(activeAbs).toLowerCase()) {
+      throw new Error('不能删除当前主存档文件');
+    }
+
+    const saveFilesRoot = path.resolve(this.getSaveFilesDir(saveId));
+    const cleanRel = path.relative(saveFilesRoot, targetAbs).replace(/\\/g, '/');
+    const segs = cleanRel.split('/');
+    let deletedFiles: string[] = [];
+
+    if (segs.length === 3 && segs[0].toLowerCase() === 'backups') {
+      const backupFolderAbs = path.join(saveFilesRoot, segs[0], segs[1]);
+      fs.rmSync(backupFolderAbs, { recursive: true, force: true });
+      deletedFiles = [backupFolderAbs];
+    } else {
+      const isAutosave = cleanRel.toLowerCase().includes('auto_save/');
+      deletedFiles = deleteSaveWithSidecars(targetAbs, { includePng: isAutosave });
+      const orphans = pruneOrphanedSidecars(path.dirname(targetAbs));
+      deletedFiles.push(...orphans);
+    }
+
+    this.openDb(saveId).insertEvent({
+      ts: Date.now(),
+      kind: 'backup',
+      severity: 'info',
+      summary: `已删除备份/检查点 '${cleanRel}'（含配对旁文件）`,
+      detail: { relPath: cleanRel, deletedCount: deletedFiles.length },
+    });
+
+    return { deletedFiles };
+  }
+
+  /**
+   * Renames a `.sav` inside `save_files/` along with all paired sidecars, updating `meta.activeSaveRelPath`
+   * if the active colony save was renamed.
+   */
+  public renameSaveFile(
+    saveId: string,
+    relFile: string,
+    newFileName: string,
+  ): { oldRelPath: string; newRelPath: string; movedSidecars: string[] } {
+    const meta = this.getSaveMeta(saveId);
+    if (!meta) throw new Error(`存档 '${saveId}' 不存在`);
+
+    const srcAbs = this.resolveSafeDownloadPath(saveId, relFile);
+    if (!srcAbs.toLowerCase().endsWith('.sav')) {
+      throw new Error('只能重命名 .sav 文件');
+    }
+
+    const trimmedNew = (newFileName || '').trim();
+    if (
+      !trimmedNew ||
+      trimmedNew.includes('/') ||
+      trimmedNew.includes('\\') ||
+      trimmedNew.includes('\0') ||
+      trimmedNew === '.' ||
+      trimmedNew === '..' ||
+      /[<>:"|?*]/.test(trimmedNew) ||
+      !trimmedNew.toLowerCase().endsWith('.sav') ||
+      isWorkOrTempFile(trimmedNew)
+    ) {
+      throw new Error(`无效的目标文件名: ${newFileName}`);
+    }
+
+    const dstAbs = path.join(path.dirname(srcAbs), trimmedNew);
+    if (
+      path.resolve(dstAbs).toLowerCase() !== path.resolve(srcAbs).toLowerCase() &&
+      fs.existsSync(dstAbs)
+    ) {
+      throw new Error(`目标文件已存在: ${trimmedNew}`);
+    }
+
+    const { movedSidecars } = renameSaveWithSidecars(srcAbs, dstAbs, {
+      includePng: true,
+      removeStaleSidecars: true,
+    });
+
+    const saveFilesRoot = path.resolve(this.getSaveFilesDir(saveId));
+    const oldRelPath = path.relative(saveFilesRoot, srcAbs).replace(/\\/g, '/');
+    const newRelPath = path.relative(saveFilesRoot, dstAbs).replace(/\\/g, '/');
+
+    const activeAbs = this.getActiveSaveAbsolutePath(meta);
+    if (activeAbs && path.resolve(srcAbs).toLowerCase() === path.resolve(activeAbs).toLowerCase()) {
+      meta.activeSaveRelPath = newRelPath;
+      this.saveMeta(meta);
+    }
+
+    return {
+      oldRelPath,
+      newRelPath,
+      movedSidecars: movedSidecars.map((p) => path.relative(saveFilesRoot, p).replace(/\\/g, '/')),
+    };
+  }
+
+  /**
+   * Prunes old checkpoints inside `<activeColonyDir>/oni_together_checkpoints/` using per-kind
+   * rolling retention caps matching C# `QuickCheckpointRules.SelectToPrune`, always deleting
+   * paired sidecars together with each pruned `.sav` and sweeping any orphaned sidecars.
+   */
+  public pruneCheckpoints(
+    saveId: string,
+    opts?: {
+      maxAuto?: number;
+      maxManual?: number;
+      maxPreReload?: number;
+      protectBarrierCheckpoints?: boolean;
+      protectedFileNames?: ReadonlySet<string>;
+    },
+  ): { prunedSaves: string[]; prunedFiles: string[]; prunedOrphans: string[] } {
+    const meta = this.getSaveMeta(saveId);
+    if (!meta) throw new Error(`存档 '${saveId}' 不存在`);
+    const activeAbs = this.getActiveSaveAbsolutePath(meta);
+    if (!activeAbs) return { prunedSaves: [], prunedFiles: [], prunedOrphans: [] };
+
+    const cpDir = path.join(path.dirname(activeAbs), 'oni_together_checkpoints');
+    if (!fs.existsSync(cpDir) || !fs.statSync(cpDir).isDirectory()) {
+      return { prunedSaves: [], prunedFiles: [], prunedOrphans: [] };
+    }
+
+    const capAuto = Math.max(1, opts?.maxAuto ?? 8);
+    const capManual = Math.max(1, opts?.maxManual ?? 8);
+    const capPre = Math.max(1, opts?.maxPreReload ?? 4);
+    const protectBarriers = opts?.protectBarrierCheckpoints ?? false;
+    const protectedLower = new Set<string>(
+      Array.from(opts?.protectedFileNames ?? []).map((n) => n.toLowerCase()),
+    );
+
+    const entries: Array<{
+      fileName: string;
+      fullPath: string;
+      kind: 'checkpoint_auto' | 'checkpoint_manual' | 'checkpoint_prereload' | 'checkpoint';
+      timestampMs: number;
+      cycle: number;
+      cyclePercent: number;
+      hasBarrier: boolean;
+    }> = [];
+
+    for (const ent of fs.readdirSync(cpDir, { withFileTypes: true })) {
+      if (!ent.isFile() || !ent.name.toLowerCase().endsWith('.sav') || isWorkOrTempFile(ent.name)) continue;
+      const fullPath = path.join(cpDir, ent.name);
+      const parsed = parseCheckpointFilename(ent.name);
+      const stat = fs.statSync(fullPath);
+      const timeline = readCheckpointTimelineMeta(fullPath);
+      const barrier = readCheckpointBarrierMeta(fullPath);
+      let kind = parsed.kind;
+      if (kind === 'checkpoint' && typeof timeline?.kindByte === 'number') {
+        if (timeline.kindByte === 0) kind = 'checkpoint_auto';
+        else if (timeline.kindByte === 1) kind = 'checkpoint_manual';
+        else if (timeline.kindByte === 2) kind = 'checkpoint_prereload';
+      }
+      entries.push({
+        fileName: ent.name,
+        fullPath,
+        kind,
+        timestampMs: parsed.timestampMs ?? stat.mtimeMs,
+        cycle: timeline?.cycle ?? parsed.cycle ?? 0,
+        cyclePercent: timeline?.cyclePercent ?? parsed.cyclePercent ?? 0,
+        hasBarrier: barrier !== null,
+      });
+    }
+
+    entries.sort((a, b) => {
+      if (b.timestampMs !== a.timestampMs) return b.timestampMs - a.timestampMs;
+      if (b.cycle !== a.cycle) return b.cycle - a.cycle;
+      if (b.cyclePercent !== a.cyclePercent) return b.cyclePercent - a.cyclePercent;
+      return b.fileName.toLowerCase().localeCompare(a.fileName.toLowerCase());
+    });
+
+    let seenAuto = 0;
+    let seenManual = 0;
+    let seenPre = 0;
+    const prunedSaves: string[] = [];
+    const prunedFiles: string[] = [];
+
+    for (const item of entries) {
+      let overCap = false;
+      if (item.kind === 'checkpoint_auto') overCap = ++seenAuto > capAuto;
+      else if (item.kind === 'checkpoint_manual') overCap = ++seenManual > capManual;
+      else if (item.kind === 'checkpoint_prereload') overCap = ++seenPre > capPre;
+
+      if (!overCap) continue;
+      if (protectedLower.has(item.fileName.toLowerCase())) continue;
+      if (protectBarriers && item.hasBarrier) continue;
+
+      const deleted = deleteSaveWithSidecars(item.fullPath, { includePng: false });
+      prunedSaves.push(item.fileName);
+      prunedFiles.push(...deleted);
+    }
+
+    const prunedOrphans = pruneOrphanedSidecars(cpDir);
+    return { prunedSaves, prunedFiles, prunedOrphans };
+  }
+
+  /**
+   * Collects ZIP entries for exporting a colony archive with all paired sidecars
+   * (`.sav.timeline.bin`, `.sav.barrier.json`, `.barrier.json`, `.sav.bak`, `.png`)
+   * and `UniverseLedger/`, excluding `player_key.txt`, work/temp files, and orphaned sidecars.
+   */
+  public collectColonyExportEntries(
+    saveId: string,
+    opts?: { includeBackups?: boolean },
+  ): ZipWriteEntry[] {
+    const meta = this.getSaveMeta(saveId);
+    if (!meta) throw new Error(`存档 '${saveId}' 不存在`);
+    const saveFilesRoot = path.resolve(this.getSaveFilesDir(saveId));
+    if (!fs.existsSync(saveFilesRoot)) {
+      throw new Error('存档目录不存在');
+    }
+
+    const includeBackups = opts?.includeBackups ?? false;
+    const entries: ZipWriteEntry[] = [];
+
+    const walk = (dir: string, relBase: string) => {
+      const dirEntries = fs.readdirSync(dir, { withFileTypes: true });
+      const savNamesLower = new Set<string>();
+      for (const ent of dirEntries) {
+        if (ent.isFile() && ent.name.toLowerCase().endsWith('.sav') && !isWorkOrTempFile(ent.name)) {
+          savNamesLower.add(ent.name.toLowerCase());
+        }
+      }
+
+      for (const ent of dirEntries) {
+        const rel = relBase ? `${relBase}/${ent.name}` : ent.name;
+        if (isForbiddenIdentityFile(rel)) continue;
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (!includeBackups && !relBase && ent.name.toLowerCase() === 'backups') continue;
+          walk(full, rel);
+        } else if (ent.isFile() && isAllowedColonyFile(rel)) {
+          const ownerSav = ownerSavNameForSidecar(ent.name);
+          if (ownerSav && !savNamesLower.has(ownerSav.toLowerCase())) {
+            // Never export orphaned sidecars whose owner .sav is missing
+            continue;
+          }
+          entries.push({ name: rel, filePath: full });
+        }
+      }
+    };
+
+    walk(saveFilesRoot, '');
+    return entries;
   }
 
   /**
@@ -773,8 +1047,17 @@ export class SaveLibrary {
       try {
         fs.cpSync(srcDir, dstDir, {
           recursive: true,
-          filter: (src) => !isForbiddenIdentityFile(src),
+          filter: (src) => {
+            if (isForbiddenIdentityFile(src)) return false;
+            try {
+              if (fs.statSync(src).isDirectory()) return true;
+            } catch {
+              return false;
+            }
+            return isAllowedColonyFile(src);
+          },
         });
+        this.pruneCheckpointOrphansRecursive(dstDir);
         synced++;
       } catch {
         // best effort
@@ -800,52 +1083,35 @@ export class SaveLibrary {
       return false;
     }
 
+    const liveStat = fs.statSync(resolvedLive);
+    if (!liveStat.isFile() || liveStat.size === 0) return false;
+
     const dstColonyDir = currentActiveAbs
       ? path.dirname(currentActiveAbs)
       : path.join(saveFilesDir, sanitizeFolderName(meta.name || path.basename(resolvedLive, '.sav'), 'Colony'));
     const dstSavPath = currentActiveAbs || path.join(dstColonyDir, path.basename(resolvedLive));
     fs.mkdirSync(dstColonyDir, { recursive: true });
 
-    // Copy main .sav via temp file + rename so readers never see half-written save
-    const tmpSav = `${dstSavPath}.${process.pid}.${Date.now()}.tmp`;
-    fs.copyFileSync(resolvedLive, tmpSav);
-    fs.renameSync(tmpSav, dstSavPath);
+    // Copy main .sav + paired sidecars (.png, .sav.bak, .timeline.bin, .barrier.json) atomically
+    copySaveWithSidecars(resolvedLive, dstSavPath, {
+      includePng: true,
+      removeStaleSidecars: true,
+      keepExistingPngWhenSourceMissing: true,
+    });
 
-    // Copy matching .png preview if present
-    const livePng = resolvedLive.replace(/\.sav$/i, '.png');
-    if (fs.existsSync(livePng)) {
-      try {
-        fs.copyFileSync(livePng, dstSavPath.replace(/\.sav$/i, '.png'));
-      } catch {
-        // best effort
-      }
-    }
-
-    // Copy auto_save/ and oni_together_checkpoints/ siblings (stripping player_key.txt)
+    // Copy auto_save/, oni_together_checkpoints/ (with .timeline.bin/.barrier.json/.sav.bak + nested UniverseLedger/),
+    // and colony-level UniverseLedger/ siblings (stripping player_key.txt and temp/work files).
     const srcColonyDir = path.dirname(resolvedLive);
-    for (const subName of ['auto_save', 'oni_together_checkpoints']) {
+    for (const subName of ['auto_save', 'oni_together_checkpoints', 'UniverseLedger']) {
       const srcSub = path.join(srcColonyDir, subName);
       if (!fs.existsSync(srcSub) || !fs.statSync(srcSub).isDirectory()) continue;
       const dstSub = path.join(dstColonyDir, subName);
-      fs.mkdirSync(dstSub, { recursive: true });
-      for (const ent of fs.readdirSync(srcSub, { withFileTypes: true })) {
-        if (!ent.isFile() || isForbiddenIdentityFile(ent.name)) continue;
-        if (ent.name.toLowerCase().endsWith('.tmp.sav')) continue;
-        const ext = path.extname(ent.name).toLowerCase();
-        if (ext !== '.sav' && ext !== '.json' && ext !== '.png') continue;
-        const srcF = path.join(srcSub, ent.name);
-        const dstF = path.join(dstSub, ent.name);
-        try {
-          const sStat = fs.statSync(srcF);
-          const dStat = fs.existsSync(dstF) ? fs.statSync(dstF) : null;
-          if (!dStat || sStat.mtimeMs > dStat.mtimeMs || sStat.size !== dStat.size) {
-            fs.copyFileSync(srcF, dstF);
-          }
-        } catch {
-          // best effort
-        }
-      }
+      this.copyColonyTreeFiltered(srcSub, dstSub, {
+        onlyIfChanged: true,
+        syncSavSidecars: subName === 'oni_together_checkpoints',
+      });
     }
+    this.pruneCheckpointOrphansRecursive(dstColonyDir);
 
     meta.activeSaveRelPath = path.relative(saveFilesDir, dstSavPath).replace(/\\/g, '/');
     try {
@@ -860,6 +1126,77 @@ export class SaveLibrary {
     }
     this.saveMeta(meta);
     return true;
+  }
+
+  private copyColonyTreeFiltered(
+    srcDir: string,
+    dstDir: string,
+    opts: { onlyIfChanged: boolean; syncSavSidecars: boolean },
+  ): void {
+    fs.mkdirSync(dstDir, { recursive: true });
+    const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+    const srcSavNamesLower = new Set<string>();
+    for (const ent of entries) {
+      if (ent.isFile() && ent.name.toLowerCase().endsWith('.sav') && !isWorkOrTempFile(ent.name)) {
+        srcSavNamesLower.add(ent.name.toLowerCase());
+      }
+    }
+
+    for (const ent of entries) {
+      if (isForbiddenIdentityFile(ent.name)) continue;
+      const srcPath = path.join(srcDir, ent.name);
+      const dstPath = path.join(dstDir, ent.name);
+      if (ent.isDirectory()) {
+        this.copyColonyTreeFiltered(srcPath, dstPath, {
+          onlyIfChanged: opts.onlyIfChanged,
+          syncSavSidecars: ent.name.toLowerCase() === 'oni_together_checkpoints',
+        });
+        continue;
+      }
+      if (!ent.isFile() || !isAllowedColonyFile(ent.name)) continue;
+
+      const ownerSav = ownerSavNameForSidecar(ent.name);
+      if (ownerSav && !srcSavNamesLower.has(ownerSav.toLowerCase())) {
+        // Never propagate an orphaned sidecar from source
+        continue;
+      }
+
+      try {
+        const sStat = fs.statSync(srcPath);
+        const dStat = fs.existsSync(dstPath) ? fs.statSync(dstPath) : null;
+        if (!opts.onlyIfChanged || !dStat || sStat.mtimeMs > dStat.mtimeMs || sStat.size !== dStat.size) {
+          copyFileAtomic(srcPath, dstPath);
+        }
+      } catch {
+        // best effort
+      }
+    }
+
+    // When syncing checkpoints, remove any sidecar at dst whose paired .sav exists in src
+    // without that sidecar (e.g. barrier metadata updated/removed)
+    if (opts.syncSavSidecars) {
+      for (const ent of fs.readdirSync(dstDir, { withFileTypes: true })) {
+        if (!ent.isFile()) continue;
+        const ownerSav = ownerSavNameForSidecar(ent.name);
+        if (!ownerSav) continue;
+        if (srcSavNamesLower.has(ownerSav.toLowerCase()) && !fs.existsSync(path.join(srcDir, ent.name))) {
+          try {
+            fs.unlinkSync(path.join(dstDir, ent.name));
+          } catch {
+            // best effort
+          }
+        }
+      }
+    }
+  }
+
+  private pruneCheckpointOrphansRecursive(rootDir: string): void {
+    if (!fs.existsSync(rootDir) || !fs.statSync(rootDir).isDirectory()) return;
+    pruneOrphanedSidecars(rootDir);
+    for (const ent of fs.readdirSync(rootDir, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      this.pruneCheckpointOrphansRecursive(path.join(rootDir, ent.name));
+    }
   }
 
   public getLatestArchivedPlayerLog(saveId: string, liveRunHomeDir?: string): string | null {

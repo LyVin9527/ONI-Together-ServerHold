@@ -19,6 +19,7 @@ namespace ONI_Together.Rockets
 	internal static class RocketCraftStateSync
 	{
 		private const float UpdateDelaySeconds = 0.5f;
+		private const float DeferredRemovalGraceSeconds = 5.0f;
 
 		private static readonly HashSet<Clustercraft> Dirty = new HashSet<Clustercraft>();
 		private static float _sendAt;
@@ -26,6 +27,8 @@ namespace ONI_Together.Rockets
 		private static bool _haveRoster;
 		// A zero-module delta can precede removal. Only a full roster retires a known identity.
 		private static readonly HashSet<int> KnownCrafts = new HashSet<int>();
+		// A-06: departed crafts that were transiently Launching/Landing or had an unsettled module stack at roster arrival.
+		private static readonly Dictionary<int, float> PendingRemovals = new Dictionary<int, float>();
 		private static float _recheckAt = -1f;
 
 		internal static int StatesSent, RostersSent, StatesReceived, NameFixes;
@@ -40,6 +43,7 @@ namespace ONI_Together.Rockets
 			LastHost.Clear();
 			_haveRoster = false;
 			KnownCrafts.Clear();
+			PendingRemovals.Clear();
 			_recheckAt = -1f;
 		}
 
@@ -98,24 +102,92 @@ namespace ONI_Together.Rockets
 
 		// --- client ---
 
-		private static void RemoveDeparted(List<CraftState> current)
+		private static void RemoveDeparted(List<CraftState> current, bool isInitialJoinRoster)
 		{
-			if (!_haveRoster || ClusterManager.Instance == null || current.Count >= CraftState.MaxCrafts) return;
+			if (ClusterManager.Instance == null || current.Count >= CraftState.MaxCrafts) return;
+			if (!isInitialJoinRoster && !_haveRoster) return;
 			var previous = KnownCrafts;
 			var present = new HashSet<int>(current.Select(c => c.NetId));
 			if (present.Contains(0) || present.Count != current.Count) return;
+
+			foreach (var id in present)
+				PendingRemovals.Remove(id);
 			foreach (var id in previous)
 				if (!present.Contains(id)) RocketFlightSync.ForgetFlight(id);
+
+			float now = Time.unscaledTime;
+			bool retiredAny = false;
 			foreach (var craft in global::Components.Clustercrafts.Items.ToArray())
 			{
 				if (craft == null) continue;
 				int id = RocketAssemblySync.NetIdOf(craft.gameObject);
-				if (!CraftRoster.ExtraToDelete(id, (byte)craft.Status, previous.Contains(id), present.Contains(id), current.Count)
-					|| !StackReady(craft.ModuleInterface)) continue;
-				RocketAssemblySync.HostDirected++;
-				try { craft.DestroyCraftAndModules(); }
-				finally { RocketAssemblySync.HostDirected--; }
+				bool previouslyKnownOrInitial = isInitialJoinRoster || previous.Contains(id);
+				bool ready = StackReady(craft.ModuleInterface);
+				byte status = (byte)craft.Status;
+				if (CraftRoster.ShouldRetireNow(id, status, previouslyKnownOrInitial, present.Contains(id), current.Count, ready, graceExpired: false))
+				{
+					PendingRemovals.Remove(id);
+					RocketFlightSync.ForgetFlight(id);
+					RocketAssemblySync.HostDirected++;
+					try { craft.DestroyCraftAndModules(); }
+					finally { RocketAssemblySync.HostDirected--; }
+					retiredAny = true;
+				}
+				else if (CraftRoster.ShouldDeferRetire(id, status, previouslyKnownOrInitial, present.Contains(id), current.Count, ready))
+				{
+					if (!PendingRemovals.ContainsKey(id))
+						PendingRemovals[id] = now;
+				}
 			}
+			if (retiredAny)
+				NoteLocalChange();
+		}
+
+		private static void ProcessPendingRemovals()
+		{
+			if (PendingRemovals.Count == 0 || !MultiplayerSession.IsClient || ClusterManager.Instance == null)
+				return;
+			float now = Time.unscaledTime;
+			var present = new HashSet<int>(LastHost.Select(c => c.NetId));
+			var resolved = new List<int>();
+			foreach (var kv in PendingRemovals)
+			{
+				int id = kv.Key;
+				if (present.Contains(id))
+				{
+					resolved.Add(id);
+					continue;
+				}
+				Clustercraft target = null;
+				foreach (var craft in global::Components.Clustercrafts.Items)
+				{
+					if (craft != null && RocketAssemblySync.NetIdOf(craft.gameObject) == id)
+					{
+						target = craft;
+						break;
+					}
+				}
+				if (target == null)
+				{
+					resolved.Add(id);
+					continue;
+				}
+				bool ready = StackReady(target.ModuleInterface);
+				bool graceExpired = (now - kv.Value) >= DeferredRemovalGraceSeconds;
+				if (CraftRoster.ShouldRetireNow(id, (byte)target.Status, previouslyKnownOrInitialJoinRoster: true, stillPresent: false, LastHost.Count, ready, graceExpired)
+					|| graceExpired)
+				{
+					resolved.Add(id);
+					RocketFlightSync.ForgetFlight(id);
+					RocketAssemblySync.HostDirected++;
+					try { target.DestroyCraftAndModules(); }
+					finally { RocketAssemblySync.HostDirected--; }
+					DebugConsole.Log($"[Rockets] Retired deferred departed craft c{id} (status={target.Status}, ready={ready}, graceExpired={graceExpired})");
+					NoteLocalChange();
+				}
+			}
+			for (int i = 0; i < resolved.Count; i++)
+				PendingRemovals.Remove(resolved[i]);
 		}
 
 		internal static void OnStates(RocketCraftStatePacket packet)
@@ -124,16 +196,25 @@ namespace ONI_Together.Rockets
 			if (!RocketSyncSwitch.On)
 				return;
 			StatesReceived++;
+			bool hadRoster = _haveRoster;
+			// Run Check BEFORE RemoveDeparted on full rosters so real host crafts align their NetIds first;
+			// then any remaining local craft absent from the host roster (including hot-join self-destruct ghosts)
+			// is safely retired or deferred in PendingRemovals until settled.
 			if (packet.Roster)
 			{
-				RemoveDeparted(packet.Crafts);
+				Check(packet.Crafts, complete: true);
+				RemoveDeparted(packet.Crafts, isInitialJoinRoster: !hadRoster);
 				KnownCrafts.Clear();
 				LastHost.Clear();
 				_haveRoster = true;
 			}
 			foreach (var state in packet.Crafts)
 			{
-				if (state.NetId != 0) KnownCrafts.Add(state.NetId);
+				if (state.NetId != 0)
+				{
+					KnownCrafts.Add(state.NetId);
+					PendingRemovals.Remove(state.NetId);
+				}
 				int index = LastHost.FindIndex(h => h.NetId == state.NetId);
 				if (index >= 0)
 					LastHost[index] = state;
@@ -141,7 +222,8 @@ namespace ONI_Together.Rockets
 					LastHost.Add(state);
 			}
 			LastHost.RemoveAll(h => h.Modules.Count == 0); // emptied crafts are deleted by the game on both sides
-			Check(packet.Crafts, packet.Roster);
+			if (!packet.Roster)
+				Check(packet.Crafts, complete: false);
 		}
 
 		/// <summary>Client: something local changed (an interior was created); compare again shortly.</summary>
@@ -153,6 +235,7 @@ namespace ONI_Together.Rockets
 
 		internal static void ClientTick()
 		{
+			ProcessPendingRemovals();
 			if (_recheckAt < 0f || Time.unscaledTime < _recheckAt)
 				return;
 			_recheckAt = -1f;

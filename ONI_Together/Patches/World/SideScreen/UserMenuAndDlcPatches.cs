@@ -764,13 +764,14 @@ namespace ONI_Together.Patches.World.SideScreen
 			}
 		}
 
-		// --- TemporalTear (entering the Temporal Tear; host-authoritative) ---
+		// --- TemporalTear (entering the Temporal Tear; host-authoritative, A-09 client cleanup broadcast) ---
 		[HarmonyPatch(typeof(TemporalTear), nameof(TemporalTear.ConsumeCraft))]
 		public static class TemporalTear_ConsumeCraft_Patch
 		{
-			public static bool Prefix(TemporalTear __instance, Clustercraft craft)
+			public static bool Prefix(TemporalTear __instance, Clustercraft craft, out int __state)
 			{
 				using var _ = Profiler.Scope();
+				__state = 0;
 
 				if (BuildingConfigPacket.IsApplyingPacket || !MultiplayerSession.InActiveSession || __instance == null)
 					return true;
@@ -786,7 +787,30 @@ namespace ONI_Together.Patches.World.SideScreen
 					}
 					return false;
 				}
+
+				if (MultiplayerSession.IsHost
+					&& craft != null
+					&& __instance.IsOpen()
+					&& craft.Location == __instance.Location
+					&& !craft.IsFlightInProgress()
+					&& TemporalTear.HasDuplicantOnBoard(craft))
+				{
+					var craftId = craft.gameObject.AddOrGet<NetworkIdentity>();
+					if (craftId.NetId == 0)
+						craftId.RegisterIdentity();
+					__state = craftId.NetId;
+					if (craft.GetComponent<WorldContainer>() != null || craft.ModuleInterface?.GetInteriorWorld() != null)
+						ONI_Together.ServerMode.UniverseLedgerService.PrepareCabinDestroyedBarrier(craft.gameObject);
+				}
 				return true;
+			}
+
+			public static void Postfix(TemporalTear __instance, int __state)
+			{
+				using var _ = Profiler.Scope();
+				if (__state == 0 || BuildingConfigPacket.IsApplyingPacket || !MultiplayerSession.InActiveSession || !MultiplayerSession.IsHost || __instance == null)
+					return;
+				SideScreenSyncHelper.SendConfig(__instance.gameObject, "TemporalTearConsume", 1f, BuildingConfigType.SliderIndex, string.Empty, __state);
 			}
 		}
 
@@ -1075,8 +1099,14 @@ namespace ONI_Together.Patches.World.SideScreen
 				// Rockets have their own dedicated authoritative RocketFlightOps path.
 				if (__instance is RocketClusterDestinationSelector)
 					return;
+				// A-01: never echo non-assignable ballistic/hazard selectors (EscapePod, RailGunPayload, MeteorShower, etc.)
+				// back to the host; keep AxialI.INVALID clear allowed for EntityClusterDestinationSelector (MissileLauncher),
+				// which toggles assignable dynamically with ammo permissions.
+				bool isClear = location == AxialI.INVALID;
+				if (!Shared.Rockets.AxialWireRules.ShouldSyncDestination(__instance.assignable, isClear, __instance is EntityClusterDestinationSelector))
+					return;
 
-				string locStr = location == AxialI.INVALID ? "INVALID" : $"{location.Q},{location.R}";
+				string locStr = isClear ? "INVALID" : Shared.Rockets.AxialWireRules.FormatQR(location.Q, location.R);
 				SideScreenSyncHelper.SendConfig(__instance.gameObject, "ClusterDestination", 0f, BuildingConfigType.String, locStr);
 			}
 		}

@@ -334,6 +334,15 @@ namespace Shared.SharedUniverse
         /// <summary>Optional world-id lookup for docked rocket interiors (rocket worldId -> parent worldId) in Live and Historical.</summary>
         public Dictionary<int, int>? LiveInteriorParentByWorld;
         public Dictionary<int, int>? HistoricalInteriorParentByWorld;
+        /// <summary>Optional predicate proving a post-T0 duplicant (KPrefabID InstanceID) was born strictly in the target world with no external crew refs.</summary>
+        public Func<int, bool>? IsProvenBornInTargetWorld;
+        /// <summary>
+        /// Stage 2A P40&lt;-&gt;P41 splice gate: when true, BOTH live and historical SaveGame roots MUST carry
+        /// <c>UniverseAuthorityStateV1</c> with matching positive <c>schemaVersion</c>. Even when false (legacy
+        /// synthetic unit tests without the component on either side), one-sided presence or mismatched versions
+        /// are ALWAYS rejected!
+        /// </summary>
+        public bool RequireAuthoritySchemaMatch;
     }
 
     public sealed class SingleWorldSpliceResult
@@ -512,7 +521,8 @@ namespace Shared.SharedUniverse
             Dictionary<int, int>? histInteriorParents = null,
             Func<byte[], byte[], List<int>>? readMinionStorageTargetIds = null,
             OwnerCluster? cluster = null,
-            Func<float, float, string>? worldNameAt = null)
+            Func<float, float, string>? worldNameAt = null,
+            Func<int, bool>? isProvenBornInTargetWorld = null)
         {
             var report = new CrossWorldConflictReport();
             var histWorlds = cluster?.Historical ?? new OwnerWorlds(targetWorld);
@@ -541,11 +551,18 @@ namespace Shared.SharedUniverse
                     report.Conflicts.Add($"复制人 {liveDupesOutside[kv.Key]} (ID={kv.Key}) 已离开回档范围，单独回档会导致复制人重复。");
             }
 
-            // Case 2: Duplicant was on ANOTHER world at T0, but migrated INTO target world by T1 -> rollback would DELETE them!
+            // Case 2: Duplicant is in target world/cabins at T1:
+            //   - If it existed OUTSIDE target world at T0 -> migrated IN -> rollback would DELETE them!
+            //   - If it did NOT exist in target world/cabins at T0 (post-T0 birth or unknown foreign origin) ->
+            //     fail closed unless explicitly proven born in target world, preventing silent deletion of another
+            //     player's post-T0 dupe or dangling null Refs in foreign rocket AssignmentGroups.
             foreach (var kv in liveDupesInTarget)
             {
                 if (histDupesOutside.ContainsKey(kv.Key))
                     report.Conflicts.Add($"复制人 {histDupesOutside[kv.Key]} (ID={kv.Key}) 在检查点后迁入本星，单独回档会导致该复制人消失。");
+                else if (!histDupesInTarget.ContainsKey(kv.Key)
+                    && (isProvenBornInTargetWorld == null || !isProvenBornInTargetWorld(kv.Key)))
+                    report.Conflicts.Add($"复制人 {kv.Value} (ID={kv.Key}) 在检查点后出现于回档范围且无法确认仅属于本星，为防止误删他人复制人或破坏乘员组，请使用全宇宙回档或改选其后的检查点。");
             }
 
             if (cluster != null)
@@ -621,10 +638,75 @@ namespace Shared.SharedUniverse
             return SpliceDocuments(live, hist, options);
         }
 
+        public const string UniverseAuthorityComponentName = "ONI_Together.SharedUniverse.UniverseAuthorityStateV1";
+
+        /// <summary>
+        /// Reads <c>UniverseAuthorityStateV1.schemaVersion</c> using the KSerialization directory template offset
+        /// (defaulting to offset 0 for synthetic saves with empty DirectoryTemplates). Returns false for P40 saves
+        /// that lack the component.
+        /// </summary>
+        public static bool TryReadAuthoritySchemaVersion(SaveFileDocument? doc, out int schemaVersion)
+        {
+            schemaVersion = 0;
+            if (doc == null)
+                return false;
+            var sg = FindSaveGameRecord(doc.Ksav);
+            var blob = sg?.FindComponent(UniverseAuthorityComponentName);
+            if (blob == null || blob.RawBytes == null)
+                return false;
+            int offset = ComputeFieldOffsetFromDirectory(doc.DirectoryTemplates, UniverseAuthorityComponentName, "schemaVersion", defaultOffset: 0);
+            if (offset < 0 || blob.RawBytes.Length < offset + 4)
+                return false;
+            schemaVersion = BitConverter.ToInt32(blob.RawBytes, offset);
+            return schemaVersion > 0;
+        }
+
+        /// <summary>
+        /// Stage 2A explicit P40&lt;-&gt;P41 cross-schema splice gate.
+        /// Because <c>MergeDirectories(..., strictSchemaCheck: true)</c> ignores brand-new component templates missing
+        /// in P40 saves, this gate explicitly compares <c>UniverseAuthorityStateV1</c> presence and <c>schemaVersion</c>
+        /// across <paramref name="live"/> and <paramref name="hist"/>. Any cross-version mismatch forbids Tier 1/2
+        /// local splicing and directs the caller to Tier 3 Full-Universe Reload.
+        /// </summary>
+        public static bool CheckAuthoritySchemaCompatibleForSplice(
+            SaveFileDocument live,
+            SaveFileDocument hist,
+            bool requireBothPresent,
+            out string? incompatibilityReason)
+        {
+            incompatibilityReason = null;
+            bool liveHas = TryReadAuthoritySchemaVersion(live, out int liveVer);
+            bool histHas = TryReadAuthoritySchemaVersion(hist, out int histVer);
+
+            if (liveHas != histHas)
+            {
+                incompatibilityReason = liveHas
+                    ? $"当前存档包含宇宙权威架构 v{liveVer}（P41），但目标历史检查点属于旧版架构（P40，缺少 UniverseAuthorityStateV1），禁止跨版本局部拼接，请使用 Tier 3 全宇宙回档。"
+                    : $"目标历史检查点包含宇宙权威架构 v{histVer}（P41），但当前存档缺少 UniverseAuthorityStateV1，禁止跨版本局部拼接，请使用 Tier 3 全宇宙回档。";
+                return false;
+            }
+            if (liveHas && liveVer != histVer)
+            {
+                incompatibilityReason = $"当前存档宇宙权威架构版本 (v{liveVer}) 与历史检查点 (v{histVer}) 不一致，禁止跨版本局部拼接，请使用 Tier 3 全宇宙回档。";
+                return false;
+            }
+            if (requireBothPresent && !liveHas)
+            {
+                incompatibilityReason = "存档缺少 UniverseAuthorityStateV1 权威状态，无法通过局部拼接架构门禁，请使用 Tier 3 全宇宙回档。";
+                return false;
+            }
+            return true;
+        }
+
         /// <summary>Consumes two freshly parsed documents. The historical entity records may be rewritten in place.</summary>
         public static SingleWorldSpliceResult SpliceDocuments(SaveFileDocument live, SaveFileDocument hist, SingleWorldSpliceOptions options)
         {
             var result = new SingleWorldSpliceResult();
+            if (!CheckAuthoritySchemaCompatibleForSplice(live, hist, options.RequireAuthoritySchemaMatch, out string? schemaErr))
+            {
+                result.Error = schemaErr ?? "宇宙权威架构版本不兼容，请使用全宇宙回档。";
+                return result;
+            }
             if (live.SimSave.SimWidth != hist.SimSave.SimWidth || live.SimSave.SimHeight != hist.SimSave.SimHeight)
             {
                 result.Error = $"存档网格尺寸不一致 (Live={live.SimSave.GridWidth}x{live.SimSave.GridHeight}, Hist={hist.SimSave.GridWidth}x{hist.SimSave.GridHeight})";
@@ -635,7 +717,8 @@ namespace Shared.SharedUniverse
                 live, hist, options.TargetWorld,
                 options.LiveInteriorParentByWorld,
                 options.HistoricalInteriorParentByWorld,
-                options.ReadMinionStorageTargetIds, options.Cluster, options.WorldNameAt);
+                options.ReadMinionStorageTargetIds, options.Cluster, options.WorldNameAt,
+                options.IsProvenBornInTargetWorld);
 
             if (options.ValidatePodMailConflict != null)
             {

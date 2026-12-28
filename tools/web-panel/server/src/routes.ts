@@ -585,6 +585,60 @@ export function createApiRouter(deps: RouteDeps): Router {
     }
   });
 
+  router.delete('/saves/:id/backups', express.json({ limit: '32kb' }), (req: Request, res: Response) => {
+    try {
+      const saveId = req.params.id;
+      const relFile =
+        typeof req.query.file === 'string'
+          ? req.query.file
+          : typeof req.body?.file === 'string'
+            ? req.body.file
+            : '';
+      if (!relFile) {
+        res.status(400).json({ error: '缺少要删除的备份文件路径 file' });
+        return;
+      }
+      const status = deps.supervisor.getStatus();
+      if (status.activeSaveId === saveId && status.mode !== 'stopped') {
+        res.status(409).json({ error: '该存档正在运行中，请先停止服务器后再删除备份或检查点' });
+        return;
+      }
+      const result = deps.saveLibrary.deleteBackup(saveId, relFile);
+      deps.notifySavesChanged('backup_deleted');
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      sendError(res, err, 400);
+    }
+  });
+
+  router.get('/saves/:id/export.zip', async (req: Request, res: Response) => {
+    try {
+      const saveId = req.params.id;
+      const meta = deps.saveLibrary.getSaveMeta(saveId);
+      if (!meta) {
+        res.status(404).json({ error: `存档 '${saveId}' 不存在` });
+        return;
+      }
+      await deps.supervisor.syncActiveSaveArtifacts(saveId);
+      const includeBackups = req.query.includeBackups === '1' || req.query.includeBackups === 'true';
+      const entries = deps.saveLibrary.collectColonyExportEntries(saveId, { includeBackups });
+      const zipName = `colony_${meta.name}_${saveId.slice(-8)}.zip`;
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', buildContentDisposition(zipName));
+      const zipStream = createZipStream(entries);
+      zipStream.on('error', (err) => {
+        if (!res.headersSent) {
+          sendError(res, err, 500);
+        } else {
+          res.destroy(err);
+        }
+      });
+      zipStream.pipe(res);
+    } catch (err) {
+      sendError(res, err, 400);
+    }
+  });
+
   // ---- Per-Save Telemetry, Logs, Players & Diagnostic ZIP ----
 
   router.get('/saves/:id/metrics', (req: Request, res: Response) => {
