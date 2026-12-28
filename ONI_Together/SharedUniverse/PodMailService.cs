@@ -225,5 +225,67 @@ namespace ONI_Together.SharedUniverse
 
 		public static string DescribeLines(MailShipment shipment) =>
 			string.Join(", ", shipment.Lines.Select(l => string.Format(CultureInfo.InvariantCulture, "{0} {1:0.###} kg", l.Tag, l.Mass)));
+
+		/// <summary>HOST: recalls an undelivered in-transit shipment back to its sender pod's floor.</summary>
+		public static bool CancelShipment(int shipmentId, string requesterKey, bool isHost, out string message)
+		{
+			var state = PodMailState.Instance;
+			if (state == null || !state.IsResolved || !state.IsAuthority)
+			{
+				message = "当前未启用主机打印舱邮寄服务。";
+				return false;
+			}
+			var shipment = state.Model.Find(shipmentId);
+			if (shipment == null)
+			{
+				message = $"未找到在途邮包 #{shipmentId}（可能已送达或编号有误）。";
+				return false;
+			}
+			string senderOwner = PerPlayerOwnership.OwnerOfWorld(shipment.FromWorld);
+			if (!PodMailRollbackRules.CanCancelShipment(isHost, requesterKey, senderOwner, out string denyReason))
+			{
+				message = denyReason;
+				return false;
+			}
+			var from = PodMailbox.ForWorld(shipment.FromWorld);
+			int returned = 0;
+			if (from != null && from.Transit != null)
+			{
+				var wanted = new HashSet<int>(shipment.ItemIds);
+				var items = from.Transit.items.Where(go => go != null && wanted.Contains(InstanceId(go))).ToList();
+				DropAt(from.Transit, items, ArrivalPosition(from));
+				returned = items.Count;
+			}
+			state.Model.Remove(shipment.Id);
+			state.BroadcastNow();
+			string fromName = PodMailState.WorldName(shipment.FromWorld);
+			string toName = PodMailState.WorldName(shipment.ToWorld);
+			DebugConsole.Log($"[PodMail] Cancelled shipment #{shipment.Id} w{shipment.FromWorld}->w{shipment.ToWorld}: returned {returned} item(s) to w{shipment.FromWorld} pod.");
+			message = $"已撤回在途邮包 #{shipment.Id}（{fromName} → {toName}），{returned} 件物品已退回「{fromName}」打印舱旁。";
+			return true;
+		}
+
+		public static string ListInTransitSummary()
+		{
+			var state = PodMailState.Instance;
+			if (state == null || !state.IsResolved)
+				return "打印舱邮寄尚未就绪。";
+			var list = state.Model.Shipments;
+			if (list.Count == 0)
+				return "当前无在途打印舱邮包。";
+			var sb = new System.Text.StringBuilder();
+			sb.Append($"当前共 {list.Count} 单在途打印舱邮包：");
+			for (int i = 0; i < list.Count; i++)
+			{
+				var s = list[i];
+				float rem = PodMailRules.Remaining(s.ArriveAt, state.Now);
+				string fromName = PodMailState.WorldName(s.FromWorld);
+				string toName = PodMailState.WorldName(s.ToWorld);
+				bool destPaused = WorldTimelineService.IsWorldPaused(s.ToWorld);
+				sb.Append($"\n  #{s.Id} {fromName}(w{s.FromWorld}) → {toName}(w{s.ToWorld}) | {s.Mass:0.#} kg | 剩余 {rem:0}s{(destPaused ? "（目标星暂停等待中）" : "")}");
+			}
+			sb.Append("\n如需撤回，请输入 /mail cancel <编号>");
+			return sb.ToString();
+		}
 	}
 }

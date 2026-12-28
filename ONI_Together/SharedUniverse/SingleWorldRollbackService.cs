@@ -277,21 +277,9 @@ namespace ONI_Together.SharedUniverse
 				return false;
 			}
 
-			// Pre-check live in-transit PodMail touching this world before writing PreReload.
-			var liveMail = PodMailState.Instance;
-			if (liveMail != null && liveMail.Model != null)
-			{
-				var shipments = liveMail.Model.Shipments;
-				for (int i = 0; i < shipments.Count; i++)
-				{
-					var s = shipments[i];
-					if (s.FromWorld == resolvedWorld || s.ToWorld == resolvedWorld)
-					{
-						message = $"单星回档被安全校验拦截：\n存在与本星相关的打印舱邮寄包裹仍在传输中（#{s.Id}），请等待包裹送达后再执行单星回档。";
-						return false;
-					}
-				}
-			}
+			// In-transit PodMail is reconciled cleanly by PodMailRollbackRules.BuildPlan (Case A: kept untouched
+			// when identical across T0..T1; Case B: post-T0 undelivered outgoing cancelled; Case C: incoming untouched;
+			// Case D: already-delivered hist transit items stripped from restored Transit storage). No blanket block!
 
 			CheckpointTimelineMeta.TryLoadSidecar(histPath, out var histMeta);
 			double histGlobalTime;
@@ -471,6 +459,20 @@ namespace ONI_Together.SharedUniverse
 					}
 				}
 
+				var liveSgForMail = FindSaveGameRootRecord(liveDoc.Ksav);
+				var histSgForMail = FindSaveGameRootRecord(histDoc.Ksav);
+				var liveMailBytesForPlan = liveSgForMail?.FindComponent(typeof(PodMailState).FullName)?.RawBytes;
+				var histMailBytesForPlan = histSgForMail?.FindComponent(typeof(PodMailState).FullName)?.RawBytes;
+				var targetWorldIdsForMail = new List<int>(worlds.Count);
+				for (int wi = 0; wi < worlds.Count; wi++)
+					targetWorldIdsForMail.Add(worlds[wi].WorldId);
+				var podMailPlan = BuildPodMailRollbackPlanWithKlei(
+					liveDoc.DirectoryRawBytes, histDoc.DirectoryRawBytes, liveMailBytesForPlan, histMailBytesForPlan, targetWorldIdsForMail);
+				if (podMailPlan.TouchesSenderTransit)
+				{
+					DebugConsole.Log($"[WorldRollback] PodMail transit plan for w{resolvedWorld}: preserved=[{string.Join(",", podMailPlan.PreservedOutgoingShipmentIds)}] cancelled=[{string.Join(",", podMailPlan.CancelledOutgoingShipmentIds)}] strippedDelivered=[{string.Join(",", podMailPlan.StrippedDeliveredOutgoingShipmentIds)}] stripItems={podMailPlan.HistTransitItemIdsToStrip.Count} (using cold splice reload).");
+				}
+
 				var options = new SingleWorldSpliceOptions
 				{
 					TargetWorld = rect,
@@ -488,6 +490,7 @@ namespace ONI_Together.SharedUniverse
 					RequireAuthoritySchemaMatch = true,
 					ReadMinionStorageTargetIds = ReadMinionStorageTargetIdsWithKlei,
 					ValidatePodMailConflict = ValidatePodMailConflictWithKlei,
+					ForceExcludeHistoricalItemIds = podMailPlan.HistTransitItemIdsToStrip.Count > 0 ? podMailPlan.HistTransitItemIdsToStrip : null,
 					SplicePrefixSectionWithMinUniqueId = (liveDir, histDir, livePrefix, histPrefix, minNextUniqueId) =>
 						SplicePrefixWithKlei(liveDir, histDir, livePrefix, histPrefix, worlds, gridWidth, minNextUniqueId),
 					SpliceGameSaveDataSection = (liveDir, histDir, liveGsd, histGsd) =>
@@ -509,7 +512,9 @@ namespace ONI_Together.SharedUniverse
 				// SKIP the expensive ~5.5s full-cluster Splice() & disk write on the hot path! Validate cross-world
 				// invariants + build ONLY Planet W's compact payload directly, and run Splice() lazily ONLY if an
 				// emergency fallback reload is ever required.
-				bool eligibleForLiveSwap = plan.Tier == RollbackTier.Tier1LiveSwap;
+				// When target world's own PodMailbox.Transit storage is affected (Cases A/B/D), route through cold
+				// spliced reload so PodMailbox.Transit + PodMailState reconcile atomically without LiveSwap races.
+				bool eligibleForLiveSwap = plan.Tier == RollbackTier.Tier1LiveSwap && !podMailPlan.TouchesSenderTransit;
 				string liveFallbackReason = plan.Reason;
 
 				if (eligibleForLiveSwap)
@@ -839,38 +844,56 @@ namespace ONI_Together.SharedUniverse
 			return result;
 		}
 
+		private static MailSaveData ReadPodMailSaveData(byte[] dir, byte[] blob)
+		{
+			if (blob == null || blob.Length == 0)
+				return new MailSaveData();
+			LoadKSerializationDirectory(dir);
+			var pm = DeserializeTypelessBlob<PodMailState>(blob);
+			if (ReferenceEquals(pm, null))
+				return new MailSaveData();
+			return new MailSaveData
+			{
+				Version = pm.dataVersion,
+				NextId = pm.nextId,
+				Ids = pm.ids ?? new List<int>(),
+				FromWorlds = pm.fromWorlds ?? new List<int>(),
+				ToWorlds = pm.toWorlds ?? new List<int>(),
+				DispatchedAt = pm.dispatchedAt ?? new List<float>(),
+				ArriveAt = pm.arriveAt ?? new List<float>(),
+				ItemCounts = pm.itemCounts ?? new List<int>(),
+				ItemIds = pm.itemIds ?? new List<int>(),
+			};
+		}
+
+		private static PodMailRollbackPlan BuildPodMailRollbackPlanWithKlei(
+			byte[] liveDir, byte[] histDir, byte[] liveBlob, byte[] histBlob, IEnumerable<int> targetWorldIds)
+		{
+			try
+			{
+				var liveData = ReadPodMailSaveData(liveDir, liveBlob);
+				var histData = ReadPodMailSaveData(histDir, histBlob);
+				return PodMailRollbackRules.BuildPlan(liveData, histData, targetWorldIds);
+			}
+			finally
+			{
+				LoadKSerializationDirectory(liveDir);
+			}
+		}
+
 		private static string ValidatePodMailConflictWithKlei(byte[] liveDir, byte[] histDir, byte[] liveBlob, byte[] histBlob, int worldId)
 		{
 			try
 			{
-				bool HasTouch(byte[] dir, byte[] blob, out int sampleId)
-				{
-					sampleId = 0;
-					if (blob == null || blob.Length == 0)
-						return false;
-					LoadKSerializationDirectory(dir);
-					var pm = DeserializeTypelessBlob<PodMailState>(blob);
-					if (ReferenceEquals(pm, null) || pm.ids == null)
-						return false;
-					int n = pm.ids.Count;
-					for (int i = 0; i < n; i++)
-					{
-						int fromW = i < (pm.fromWorlds?.Count ?? 0) ? pm.fromWorlds[i] : -1;
-						int toW = i < (pm.toWorlds?.Count ?? 0) ? pm.toWorlds[i] : -1;
-						if (fromW == worldId || toW == worldId)
-						{
-							sampleId = pm.ids[i];
-							return true;
-						}
-					}
-					return false;
-				}
-
-				if (HasTouch(liveDir, liveBlob, out int liveShipId))
-					return $"当前仍有与本星相关的打印舱包裹在途（#{liveShipId}），请等待包裹送达后再执行单星回档。";
-				if (HasTouch(histDir, histBlob, out int histShipId))
-					return $"目标历史检查点存在与本星相关的在途打印舱包裹（#{histShipId}），为避免跨星物品复制/丢失，请选择无在途包裹的检查点。";
+				// All valid in-transit PodMail states (Cases A/B/C/D/E) are safely reconciled by PodMailRollbackRules
+				// + SplicePodMailStateBlob + ForceExcludeHistoricalItemIds. Only block if a blob is unreadable/corrupt.
+				_ = ReadPodMailSaveData(liveDir, liveBlob);
+				_ = ReadPodMailSaveData(histDir, histBlob);
 				return null;
+			}
+			catch (Exception ex)
+			{
+				return $"无法读取打印舱邮包状态（w{worldId}）：{ex.Message}";
 			}
 			finally
 			{
@@ -1199,6 +1222,8 @@ namespace ONI_Together.SharedUniverse
 			{
 				if (compName == typeof(UniverseAuthorityStateV1).FullName && liveBytes != null && histBytes != null)
 					return SpliceUniverseAuthorityStateBlob(liveDir, histDir, liveBytes, histBytes, worlds);
+				if (compName == typeof(PodMailState).FullName && liveBytes != null)
+					return SplicePodMailStateBlob(liveDir, histDir, liveBytes, histBytes, worlds);
 
 				foreach (var rect in worlds)
 				{
@@ -1254,6 +1279,38 @@ namespace ONI_Together.SharedUniverse
 
 			UniverseAuthorityStateV1.WriteAuthorityData(live, mergedAuth.Capture());
 			UniverseAuthorityStateV1.WriteFlightClockData(live, mergedClocks.Capture());
+			return SerializeTypelessBlob(live);
+		}
+
+		private static byte[] SplicePodMailStateBlob(
+			byte[] liveDir,
+			byte[] histDir,
+			byte[] liveBytes,
+			byte[] histBytes,
+			IReadOnlyList<WorldRect> worlds)
+		{
+			LoadKSerializationDirectory(liveDir);
+			var live = DeserializeTypelessBlob<PodMailState>(liveBytes);
+			if (ReferenceEquals(live, null))
+				return liveBytes;
+			var targetIds = new List<int>(worlds.Count);
+			for (int i = 0; i < worlds.Count; i++)
+				targetIds.Add(worlds[i].WorldId);
+			var liveData = ReadPodMailSaveData(liveDir, liveBytes);
+			var histData = ReadPodMailSaveData(histDir, histBytes);
+			LoadKSerializationDirectory(liveDir);
+
+			var plan = PodMailRollbackRules.BuildPlan(liveData, histData, targetIds);
+			var merged = plan.MergedData;
+			live.dataVersion = merged.Version;
+			live.nextId = merged.NextId;
+			live.ids = merged.Ids;
+			live.fromWorlds = merged.FromWorlds;
+			live.toWorlds = merged.ToWorlds;
+			live.dispatchedAt = merged.DispatchedAt;
+			live.arriveAt = merged.ArriveAt;
+			live.itemCounts = merged.ItemCounts;
+			live.itemIds = merged.ItemIds;
 			return SerializeTypelessBlob(live);
 		}
 

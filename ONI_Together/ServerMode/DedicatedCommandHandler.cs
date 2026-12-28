@@ -224,6 +224,10 @@ namespace ONI_Together.ServerMode
             if (OutpostCoOpService.HostHandleChatCommand(senderPeerId, senderKey, senderName, input, activeWorld, hasHostAuth, isConsole, out string outpostReply))
                 return outpostReply;
 
+            // /mail list | /mail cancel <id>
+            if (TryHandlePodMailCommand(input, senderKey, hasHostAuth, out string mailReply))
+                return mailReply;
+
             var parsed = DedicatedCommandParser.Parse(input, allowMissingLeadingSlash: isConsole);
             if (parsed.Kind == DedicatedCommandKind.None)
                 return string.Empty;
@@ -398,6 +402,36 @@ namespace ONI_Together.ServerMode
                     LogCommandRejection(senderPeerId, parsed.Kind, actorTag, input, "unknown_command", isWarning: false);
                     return "未知命令。";
             }
+        }
+
+        private static bool TryHandlePodMailCommand(string? raw, string? senderKey, bool hasHostAuth, out string reply)
+        {
+            reply = string.Empty;
+            if (string.IsNullOrWhiteSpace(raw))
+                return false;
+            string trimmed = raw!.Trim();
+            if (trimmed.StartsWith("/", StringComparison.Ordinal))
+                trimmed = trimmed.Substring(1).Trim();
+            var parts = trimmed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0 || !string.Equals(parts[0], "mail", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (parts.Length == 1 || string.Equals(parts[1], "list", StringComparison.OrdinalIgnoreCase) || string.Equals(parts[1], "status", StringComparison.OrdinalIgnoreCase))
+            {
+                reply = PodMailService.ListInTransitSummary();
+                return true;
+            }
+            if (string.Equals(parts[1], "cancel", StringComparison.OrdinalIgnoreCase) || string.Equals(parts[1], "recall", StringComparison.OrdinalIgnoreCase))
+            {
+                if (parts.Length < 3 || !int.TryParse(parts[2].TrimStart('#'), out int shipId) || shipId <= 0)
+                {
+                    reply = "用法：/mail cancel <邮包编号>（可先输入 /mail list 查看编号）";
+                    return true;
+                }
+                PodMailService.CancelShipment(shipId, senderKey ?? string.Empty, hasHostAuth, out reply);
+                return true;
+            }
+            reply = "用法：/mail list 查看在途邮包，/mail cancel <编号> 撤回在途邮包。";
+            return true;
         }
 
         private static void LogCommandRejection(ulong senderPeerId, DedicatedCommandKind kind, string actorTag, string rawCmd, string reason, bool isWarning, string? detail = null)

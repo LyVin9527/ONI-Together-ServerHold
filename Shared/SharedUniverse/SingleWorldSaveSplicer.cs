@@ -331,6 +331,12 @@ namespace Shared.SharedUniverse
         public Func<byte[], byte[], List<int>>? ReadMinionStorageTargetIds;
         /// <summary>Optional cross-world PodMail safety validator (args: liveDir, histDir, livePodMailBlob, histPodMailBlob, targetWorldId) -> conflict message or null.</summary>
         public Func<byte[], byte[], byte[]?, byte[]?, int, string?>? ValidatePodMailConflict;
+        /// <summary>
+        /// Optional KPrefabID InstanceIDs to strip unconditionally from restored historical loose/stored items
+        /// (e.g. PodMail transit items that were already delivered to another planet between T0 and T1, even if
+        /// the receiving planet already consumed or merged them so they no longer exist in <c>keptItems</c>).
+        /// </summary>
+        public HashSet<int>? ForceExcludeHistoricalItemIds;
         /// <summary>Optional world-id lookup for docked rocket interiors (rocket worldId -> parent worldId) in Live and Historical.</summary>
         public Dictionary<int, int>? LiveInteriorParentByWorld;
         public Dictionary<int, int>? HistoricalInteriorParentByWorld;
@@ -1192,9 +1198,9 @@ namespace Shared.SharedUniverse
                     if (IsRecordOwnedByTargetWorld(rec, histWorlds, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab)
                         || IsLandedPayloadGoneSince(rec, targetWorld, keptInstanceIds))
                     {
-                        if (IsLooseItem(rec) && TakeOffWhatLeft(rec, keptItems, crossed.LeftOut, out _))
+                        if (IsLooseItem(rec) && (IsForceExcludedItem(rec, options.ForceExcludeHistoricalItemIds, crossed.LeftOut) || TakeOffWhatLeft(rec, keptItems, crossed.LeftOut, out _)))
                             continue;
-                        RemoveStoredItems(rec, histStorageHeaderBytes, keptItems, crossed.LeftOut);
+                        RemoveStoredItems(rec, histStorageHeaderBytes, keptItems, crossed.LeftOut, options.ForceExcludeHistoricalItemIds);
                         EnsureGroup(g.PrefabTag);
                         histAdditions.Add((g.PrefabTag, rec));
                     }
@@ -1280,9 +1286,9 @@ namespace Shared.SharedUniverse
                         if (!targetWorld.ContainsCell(item.Cell, gridWidth))
                             continue;
                         var root = item.Root;
-                        if (IsLooseItem(root) && TakeOffWhatLeft(root, keptItems, crossed.LeftOut, out _))
+                        if (IsLooseItem(root) && (IsForceExcludedItem(root, options.ForceExcludeHistoricalItemIds, crossed.LeftOut) || TakeOffWhatLeft(root, keptItems, crossed.LeftOut, out _)))
                             continue;
-                        RemoveStoredItems(root, histStorageHeaderBytes, keptItems, crossed.LeftOut);
+                        RemoveStoredItems(root, histStorageHeaderBytes, keptItems, crossed.LeftOut, options.ForceExcludeHistoricalItemIds);
                         if (root.TryReadKPrefabInstanceId(out int id) && id != 0 && !usedInstanceIds.Add(id))
                         {
                             int newId = ++localMaxId;
@@ -1601,9 +1607,9 @@ namespace Shared.SharedUniverse
                     if (IsRecordOwnedByTargetWorld(rec, histWorlds, histTargetDupeIds, histTargetProxyIds, histStoredTargetIds, histEquipAssigneeOffset, options.IsClusterGridEntityPrefab)
                         || IsLandedPayloadGoneSince(rec, targetWorld, keptInstanceIds))
                     {
-                        if (IsLooseItem(rec) && TakeOffWhatLeft(rec, keptItems, crossed.LeftOut, out _))
+                        if (IsLooseItem(rec) && (IsForceExcludedItem(rec, options.ForceExcludeHistoricalItemIds, crossed.LeftOut) || TakeOffWhatLeft(rec, keptItems, crossed.LeftOut, out _)))
                             continue;
-                        RemoveStoredItems(rec, histStorageHeaderBytes, keptItems, crossed.LeftOut);
+                        RemoveStoredItems(rec, histStorageHeaderBytes, keptItems, crossed.LeftOut, options.ForceExcludeHistoricalItemIds);
                         histAdditions.Add((g.PrefabTag, rec));
                     }
                     else
@@ -1660,7 +1666,7 @@ namespace Shared.SharedUniverse
                 {
                     scsBlob.RawBytes = DeduplicateSolidConduitTargetEntries(
                         scsBlob.RawBytes, targetWorld, gridWidth, histStorageHeaderBytes, keptItems, crossed, usedInstanceIds, usedNetIds,
-                        ref localMaxId, ref netIdSeed, ref dedupCount, ref dedupNetIds);
+                        ref localMaxId, ref netIdSeed, ref dedupCount, ref dedupNetIds, options.ForceExcludeHistoricalItemIds);
                 }
             }
             maxInstanceId = localMaxId;
@@ -2151,11 +2157,21 @@ namespace Shared.SharedUniverse
             }
         }
 
-        /// <summary>Takes the stored items that <paramref name="known"/> lists (same id and prefab) out of the record, at any depth
-        /// (<see cref="TakeOffWhatLeft"/>). True when the record changed.</summary>
-        private static bool RemoveStoredItems(SaveLoadRootRecord rec, int storageHeaderBytes, Dictionary<int, SaveLoadRootRecord> known, List<string> removedTags)
+        private static bool IsForceExcludedItem(SaveLoadRootRecord item, HashSet<int>? forceExcludeIds, List<string> leftOut)
         {
-            if (known.Count == 0)
+            if (forceExcludeIds == null || forceExcludeIds.Count == 0)
+                return false;
+            if (!item.TryReadKPrefabInstanceId(out int id) || id == 0 || !forceExcludeIds.Contains(id))
+                return false;
+            leftOut.Add(item.PrefabTag);
+            return true;
+        }
+
+        /// <summary>Takes the stored items that <paramref name="known"/> lists (same id and prefab) or
+        /// <paramref name="forceExcludeIds"/> marks out of the record, at any depth. True when the record changed.</summary>
+        private static bool RemoveStoredItems(SaveLoadRootRecord rec, int storageHeaderBytes, Dictionary<int, SaveLoadRootRecord> known, List<string> removedTags, HashSet<int>? forceExcludeIds = null)
+        {
+            if (known.Count == 0 && (forceExcludeIds == null || forceExcludeIds.Count == 0))
                 return false;
             bool any = false;
             for (int c = 0; c < rec.Components.Count; c++)
@@ -2166,14 +2182,15 @@ namespace Shared.SharedUniverse
                 bool changed = false;
                 for (int i = stored.Count - 1; i >= 0; i--)
                 {
-                    if (TakeOffWhatLeft(stored[i], known, removedTags, out bool reduced))
+                    if (IsForceExcludedItem(stored[i], forceExcludeIds, removedTags)
+                        || TakeOffWhatLeft(stored[i], known, removedTags, out bool reduced))
                     {
                         stored.RemoveAt(i);
                         changed = true;
                         continue;
                     }
                     changed |= reduced;
-                    changed |= RemoveStoredItems(stored[i], storageHeaderBytes, known, removedTags);
+                    changed |= RemoveStoredItems(stored[i], storageHeaderBytes, known, removedTags, forceExcludeIds);
                 }
                 if (!changed)
                     continue;
@@ -2413,7 +2430,8 @@ namespace Shared.SharedUniverse
             ref int maxId,
             ref int netIdSeed,
             ref int dedupCount,
-            ref int dedupNetIds)
+            ref int dedupNetIds,
+            HashSet<int>? forceExcludeIds = null)
         {
             var entries = ReadSolidConduitEntries(raw);
             bool changed = false;
@@ -2423,14 +2441,14 @@ namespace Shared.SharedUniverse
                     continue;
                 var root = entries[i].Root;
                 bool reduced = false;
-                if (IsLooseItem(root) && TakeOffWhatLeft(root, keptItems, crossed.LeftOut, out reduced))
+                if (IsLooseItem(root) && (IsForceExcludedItem(root, forceExcludeIds, crossed.LeftOut) || TakeOffWhatLeft(root, keptItems, crossed.LeftOut, out reduced)))
                 {
                     entries.RemoveAt(i);
                     changed = true;
                     continue;
                 }
                 changed |= reduced;
-                changed |= RemoveStoredItems(root, storageHeaderBytes, keptItems, crossed.LeftOut);
+                changed |= RemoveStoredItems(root, storageHeaderBytes, keptItems, crossed.LeftOut, forceExcludeIds);
                 if (root.TryReadKPrefabInstanceId(out int id) && id != 0)
                 {
                     if (!usedIds.Add(id))

@@ -86,6 +86,7 @@ tests = tests.Concat(Stage2AModelAndGateTests.All).ToArray();
 tests = tests.Concat(Protocol41PacketsTests.All).ToArray();
 tests = tests.Concat(Stage2BCoSignAndOutpostUxTests.All).ToArray();
 tests = tests.Concat(Stage2BIntegrationGuardTests.All).ToArray();
+tests = tests.Concat(PodMailRollbackTests.All).ToArray();
 
 var failures = 0;
 foreach (var test in tests)
