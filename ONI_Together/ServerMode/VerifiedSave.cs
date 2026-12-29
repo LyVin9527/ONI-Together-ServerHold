@@ -22,6 +22,38 @@ namespace ONI_Together.ServerMode
             && TemplateLoader.activeStamps.Count == 0;
 
         /// <summary>
+        /// True if any Clustercraft is currently mid-Launch or mid-Land (Status already mutated before modules moved
+        /// onto/off the pad). Barrier checkpoints must never snapshot a rocket in this half-mutated window.
+        /// </summary>
+        internal static bool HasMidTransitionRocket()
+        {
+            var crafts = global::Components.Clustercrafts?.Items;
+            if (crafts == null) return false;
+            for (int i = 0; i < crafts.Count; i++)
+            {
+                var c = crafts[i];
+                if (c == null) continue;
+                bool anyOffGrid = false;
+                var mods = c.ModuleInterface?.ClusterModules;
+                if (mods != null)
+                {
+                    for (int m = 0; m < mods.Count; m++)
+                    {
+                        var mod = mods[m]?.Get();
+                        if (mod != null && !Grid.IsValidCell(Grid.PosToCell(mod.gameObject)))
+                        {
+                            anyOffGrid = true;
+                            break;
+                        }
+                    }
+                }
+                if (!Shared.Rockets.RocketSaveQuiescenceRules.IsQuiescentForSave((byte)c.Status, anyOffGrid))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Saves the colony to <paramref name="finalPath"/>. The active save path is not touched. With
         /// <paramref name="keepBackup"/> the replaced file stays next to it as "name.sav.bak".
         /// </summary>

@@ -25,6 +25,7 @@ internal static class Stage0RocketHardeningTests
         ("Stage0 6.4: ReleaseSecondary wakes associated paused flying interiors BEFORE removing claim", ReleaseSecondaryWakesBeforeDrop),
         ("Stage0 B5: unmanned RoboPilot craft follows owner pause world and never wakes 0-player dedicated server", UnmannedRocketPauseAndDedicatedIdle),
         ("Stage0 7b: Operational start timestamp shift clamps cleanly across pause, rollback and negative delta", OperationalTimestampShiftClamp),
+        ("Stage0 rocket save quiescence: forbids Landing+off-grid and Launching barrier saves and guards SetupLanding", RocketSaveQuiescenceAndLandingGuard),
     };
 
     private static void AxialWireRoundTrip()
@@ -477,6 +478,34 @@ internal static class Stage0RocketHardeningTests
         Check(Math.Abs(WorldTimelineShiftRules.ShiftOperationalTimestamp(1000f, -600f, 400f) - 400f) < 1e-4f, "negative rollback shift");
         // Floor clamp at 0 when delta pushes below zero.
         Check(Math.Abs(WorldTimelineShiftRules.ShiftOperationalTimestamp(100f, -600f, 400f) - 0f) < 1e-4f, "floor clamp at 0");
+    }
+
+    private static void RocketSaveQuiescenceAndLandingGuard()
+    {
+        Check(RocketSaveQuiescenceRules.IsQuiescentForSave(CraftStatusCode.Grounded, anyModuleOffGrid: false), "Grounded on pad is quiescent");
+        Check(RocketSaveQuiescenceRules.IsQuiescentForSave(CraftStatusCode.InFlight, anyModuleOffGrid: true), "InFlight off-grid is quiescent");
+        Check(RocketSaveQuiescenceRules.IsQuiescentForSave(CraftStatusCode.Landing, anyModuleOffGrid: false), "Landing after MoveToPad is quiescent");
+        Check(!RocketSaveQuiescenceRules.IsQuiescentForSave(CraftStatusCode.Landing, anyModuleOffGrid: true), "Landing + off-grid (-1,-1) must NOT be saved as barrier");
+        Check(!RocketSaveQuiescenceRules.IsQuiescentForSave(CraftStatusCode.Launching, anyModuleOffGrid: false), "Launching mid-transition must NOT be saved as barrier");
+
+        // Source guardrail: OnRocketLaunching/OnRocketLanding MUST be inside Clustercraft.Launch/Land (before SetCraftStatus),
+        // NEVER inside CraftModuleInterface.DoLaunch/DoLand, and SetupLanding must carry the off-grid recovery patch.
+        string root = AppContext.BaseDirectory;
+        while (!string.IsNullOrEmpty(root) && !File.Exists(Path.Combine(root, "ONI_Together", "ONI_Together.csproj")))
+            root = Path.GetDirectoryName(root) ?? string.Empty;
+        string fp = File.ReadAllText(Path.Combine(root, "ONI_Together", "Rockets", "RocketFlightPatches.cs"));
+        int doLaunchIdx = fp.IndexOf("nameof(CraftModuleInterface.DoLaunch)", StringComparison.Ordinal);
+        int doLandIdx = fp.IndexOf("nameof(CraftModuleInterface.DoLand)", StringComparison.Ordinal);
+        int landIdx = fp.IndexOf("[HarmonyPatch(typeof(Clustercraft), \"Land\"", StringComparison.Ordinal);
+        int launchIdx = fp.IndexOf("nameof(Clustercraft.Launch)", StringComparison.Ordinal);
+        int onLaunchingIdx = fp.IndexOf("OnRocketLaunching(", StringComparison.Ordinal);
+        int onLandingIdx = fp.IndexOf("OnRocketLanding(", StringComparison.Ordinal);
+        Check(launchIdx >= 0 && onLaunchingIdx > launchIdx && onLaunchingIdx < doLaunchIdx,
+            "OnRocketLaunching barrier save must run in Clustercraft.Launch Prefix BEFORE SetCraftStatus(Launching)");
+        Check(landIdx >= 0 && onLandingIdx > landIdx && onLandingIdx < doLandIdx,
+            "OnRocketLanding barrier save must run in Clustercraft.Land Prefix BEFORE SetCraftStatus(Landing)");
+        Check(fp.Contains("nameof(LaunchableRocketCluster.StatesInstance.SetupLanding)"),
+            "SetupLanding must have off-grid self-healing Prefix guard");
     }
 
     private static void Refused(System.Action act, string msg)

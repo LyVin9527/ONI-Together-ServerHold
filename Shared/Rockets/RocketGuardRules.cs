@@ -97,4 +97,21 @@ namespace Shared.Rockets
 		public static bool ShouldAcceptDestination(bool assignable, bool isClearInvalid, bool isEntitySelector) =>
 			assignable || (isClearInvalid && isEntitySelector);
 	}
+
+	public static class RocketSaveQuiescenceRules
+	{
+		/// <summary>
+		/// A rocket in CraftStatus.Landing while any module is still off-grid (-1,-1) — or in CraftStatus.Launching
+		/// before DoLaunch/Fuel/Path complete — must NEVER be frozen into a barrier checkpoint, because reloading a
+		/// Landing+off-grid rocket crashes LaunchableRocketCluster.InitialFlightAnimOffsetForLanding with IndexOutOfRange.
+		/// </summary>
+		public static bool IsQuiescentForSave(byte craftStatus, bool anyModuleOffGrid)
+		{
+			if (craftStatus == CraftStatusCode.Landing && anyModuleOffGrid)
+				return false;
+			if (craftStatus == CraftStatusCode.Launching)
+				return false;
+			return true;
+		}
+	}
 }

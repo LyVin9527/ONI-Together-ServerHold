@@ -270,9 +270,10 @@ namespace ONI_Together.ServerMode
 				}
 			}
 
-			if (!VerifiedSave.Ready)
+			if (!VerifiedSave.Ready || VerifiedSave.HasMidTransitionRocket())
 			{
-				UniverseLedgerService.RecordCoverageGap(reason, actorKey, affectedWorldIds, "VerifiedSave.Ready=false");
+				UniverseLedgerService.RecordCoverageGap(reason, actorKey, affectedWorldIds,
+					!VerifiedSave.Ready ? "VerifiedSave.Ready=false" : "MidTransitionRocket");
 				return null;
 			}
 

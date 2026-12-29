@@ -130,13 +130,30 @@ namespace ONI_Together.Rockets
 		[HarmonyPatch(typeof(Clustercraft), nameof(Clustercraft.Launch))]
 		internal static class Clustercraft_Launch_Patch
 		{
-			public static bool Prefix(Clustercraft __instance) =>
-				SkipOnClient() && !SharedUniverse.WorldTimelineService.LaunchBlocked(__instance);
+			public static bool Prefix(Clustercraft __instance, bool automated)
+			{
+				if (!SkipOnClient() || SharedUniverse.WorldTimelineService.LaunchBlocked(__instance))
+					return false;
+				// Save the pre-launch barrier checkpoint STRICTLY BEFORE SetCraftStatus(CraftStatus.Launching) mutates
+				// the craft (saving inside CraftModuleInterface.DoLaunch froze Status=Launching before DoLaunch/Fuel/Path).
+				if (MultiplayerSession.IsHostInSession && __instance != null && !__instance.HasTag(GameTags.RocketNotOnGround))
+				{
+					var cmi = __instance.ModuleInterface;
+					var selector = cmi != null ? cmi.GetClusterDestinationSelector() : null;
+					bool willLaunch = selector != null && !selector.IsAtDestination()
+						&& ((DebugHandler.InstantBuildMode && !automated) || __instance.CheckReadyToLaunch())
+						&& (!automated || cmi.CheckReadyForAutomatedLaunchCommand());
+					if (willLaunch)
+						ONI_Together.ServerMode.UniverseLedgerService.OnRocketLaunching(__instance);
+				}
+				return true;
+			}
 		}
 
 		/// <summary>
 		/// Runs ONLY on real liftoff (after Clustercraft.Launch validates CheckReadyToLaunch / destination / automated)
 		/// for both crewed and unmanned RoboPilotModule rockets, while CurrentPad is still intact.
+		/// Never calls SaveLoader.Save here (Status is already Launching).
 		/// </summary>
 		[HarmonyPatch(typeof(CraftModuleInterface), nameof(CraftModuleInterface.DoLaunch))]
 		internal static class CraftModuleInterface_DoLaunch_Patch
@@ -148,23 +165,129 @@ namespace ONI_Together.Rockets
 				var craft = __instance.GetComponent<Clustercraft>();
 				var pad = RocketCraftStateSync.StackReady(__instance) ? __instance.CurrentPad : null;
 				int depWorld = pad != null ? pad.GetMyWorldId() : -1;
-				ONI_Together.ServerMode.UniverseLedgerService.OnRocketLaunching(craft);
 				SharedUniverse.UniverseAuthorityStateV1.Instance?.OnRocketLaunched(craft, depWorld);
+			}
+		}
+
+		/// <summary>
+		/// Save the pre-landing barrier checkpoint STRICTLY BEFORE Clustercraft.Land mutates fuel, m_location, and
+		/// SetCraftStatus(CraftStatus.Landing). Saving inside CraftModuleInterface.DoLand Prefix froze Status=Landing
+		/// while modules were still at (-1,-1), crashing LaunchableRocketCluster.InitialFlightAnimOffsetForLanding on reload!
+		/// </summary>
+		[HarmonyPatch(typeof(Clustercraft), "Land", new[] { typeof(LaunchPad), typeof(bool) })]
+		internal static class Clustercraft_Land_Patch
+		{
+			public static void Prefix(Clustercraft __instance, LaunchPad pad)
+			{
+				if (!MultiplayerSession.IsHostInSession || __instance == null || pad == null)
+					return;
+				if (__instance.CanLandAtPad(pad, out _) == Clustercraft.PadLandingStatus.CanLandImmediately)
+					ONI_Together.ServerMode.UniverseLedgerService.OnRocketLanding(__instance, pad);
 			}
 		}
 
 		[HarmonyPatch(typeof(CraftModuleInterface), nameof(CraftModuleInterface.DoLand))]
 		internal static class CraftModuleInterface_DoLand_Patch
 		{
-			public static void Prefix(CraftModuleInterface __instance, LaunchPad pad)
+			public static void Postfix(CraftModuleInterface __instance, LaunchPad pad)
 			{
 				if (MultiplayerSession.IsHostInSession && __instance != null)
 				{
 					var craft = __instance.GetComponent<Clustercraft>();
-					ONI_Together.ServerMode.UniverseLedgerService.OnRocketLanding(craft, pad);
 					SharedUniverse.UniverseAuthorityStateV1.Instance?.OnRocketLanded(craft, pad != null ? pad.GetMyWorldId() : -1);
 					SharedUniverse.UniverseAuthorityNetworkBridge.OnRocketLandedArrival(craft, pad);
 				}
+			}
+		}
+
+		/// <summary>
+		/// Self-healing load guard: if any pre-fix or corrupted save loads a rocket with Status=Landing while its
+		/// modules are still off-grid at (-1,-1), vanilla SetupLanding -> InitialFlightAnimOffsetForLanding indexes
+		/// Grid.WorldIdx[-1] and crashes both host and clients. Reposition the stack onto its landing pad before
+		/// SetupLanding computes the offset (or safely revert to InFlight if no pad exists).
+		/// </summary>
+		[HarmonyPatch(typeof(LaunchableRocketCluster.StatesInstance), nameof(LaunchableRocketCluster.StatesInstance.SetupLanding))]
+		internal static class LaunchableRocketCluster_SetupLanding_Patch
+		{
+			public static bool Prefix(LaunchableRocketCluster.StatesInstance __instance)
+			{
+				var master = __instance?.master;
+				if (master == null || master.gameObject == null)
+					return false;
+				int cell = Grid.PosToCell(master.gameObject);
+				if (Grid.IsValidCell(cell) && ClusterManager.Instance != null && ClusterManager.Instance.GetWorld(Grid.WorldIdx[cell]) != null)
+					return true;
+
+				var mod = master.GetComponent<RocketModuleCluster>();
+				var cmi = mod != null ? mod.CraftInterface : null;
+				var craft = cmi != null ? cmi.GetComponent<Clustercraft>() : null;
+				var pad = ResolveRecoveryPad(cmi, craft);
+				if (pad != null && cmi != null && Grid.IsValidCell(pad.RocketBottomPosition))
+				{
+					int curCell = pad.RocketBottomPosition;
+					var mods = cmi.ClusterModules;
+					if (mods != null)
+					{
+						for (int i = 0; i < mods.Count; i++)
+						{
+							var m = mods[i]?.Get();
+							if (m == null) continue;
+							m.MoveToPad(curCell);
+							var bld = m.GetComponent<Building>();
+							if (bld != null && bld.Def != null)
+								curCell = Grid.OffsetCell(curCell, 0, bld.Def.HeightInCells);
+						}
+					}
+					cmi.SetBottomModule();
+					int healedCell = Grid.PosToCell(master.gameObject);
+					if (Grid.IsValidCell(healedCell) && ClusterManager.Instance != null && ClusterManager.Instance.GetWorld(Grid.WorldIdx[healedCell]) != null)
+					{
+						DebugTools.DebugConsole.LogWarning($"[Rockets] Healed off-grid mid-landing rocket '{craft?.Name ?? master.name}' onto pad '{pad.GetProperName()}' at cell {pad.RocketBottomPosition} during SetupLanding.");
+						return true;
+					}
+				}
+
+				if (craft != null)
+					craft.SetCraftStatus(Clustercraft.CraftStatus.InFlight);
+				DebugTools.DebugConsole.LogWarning($"[Rockets] Prevented InitialFlightAnimOffsetForLanding crash for off-grid rocket '{craft?.Name ?? master.name}' (no valid landing pad found); reverted to InFlight.");
+				__instance.GoTo(__instance.sm.not_grounded.space);
+				return false;
+			}
+
+			private static LaunchPad ResolveRecoveryPad(CraftModuleInterface cmi, Clustercraft craft)
+			{
+				if (cmi == null) return null;
+				if (cmi.CurrentPad != null) return cmi.CurrentPad;
+				var sel = cmi.GetClusterDestinationSelector();
+				var destPad = sel != null ? sel.GetDestinationPad() : null;
+				if (destPad != null) return destPad;
+				if (craft != null)
+				{
+					int worldAtLoc = ClusterUtil.GetAsteroidWorldIdAtLocation(craft.Location);
+					if (worldAtLoc >= 0 && worldAtLoc != ClusterManager.INVALID_WORLD_IDX)
+					{
+						var pref = cmi.GetPreferredLaunchPadForWorld(worldAtLoc);
+						if (pref != null) return pref;
+					}
+					if (cmi.preferredLaunchPad != null)
+					{
+						foreach (var kv in cmi.preferredLaunchPad)
+						{
+							var p = kv.Value != null ? kv.Value.Get() : null;
+							if (p != null && (worldAtLoc < 0 || p.GetMyWorldId() == worldAtLoc))
+								return p;
+						}
+					}
+					if (global::Components.LaunchPads != null)
+					{
+						foreach (LaunchPad lp in global::Components.LaunchPads)
+						{
+							if (lp != null && lp.GetMyWorldLocation() == craft.Location && (!lp.HasRocket() || lp.LandedRocket?.CraftInterface == cmi))
+								return lp;
+						}
+					}
+				}
+				return null;
 			}
 		}
 
