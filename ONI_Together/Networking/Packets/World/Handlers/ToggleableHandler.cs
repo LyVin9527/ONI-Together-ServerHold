@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Shared.Profiling;
+using Shared.Sync;
 using UnityEngine;
 
 namespace ONI_Together.Networking.Packets.World.Handlers
@@ -17,6 +18,12 @@ namespace ONI_Together.Networking.Packets.World.Handlers
         static readonly AccessTools.FieldRef<Toggleable, List<KeyValuePair<IToggleHandler, Chore>>> TargetsRef =
             AccessTools.FieldRefAccess<Toggleable, List<KeyValuePair<IToggleHandler, Chore>>>("targets");
 
+        static readonly AccessTools.FieldRef<BuildingEnabledButton, bool> BuildingQueuedToggleRef =
+            AccessTools.FieldRefAccess<BuildingEnabledButton, bool>("queuedToggle");
+
+        static readonly AccessTools.FieldRef<ConnectionManager, bool> ConnectionQueuedToggleRef =
+            AccessTools.FieldRefAccess<ConnectionManager, bool>("toggleQueued");
+
         private static readonly int[] _hashes = new int[]
         {
             Shared.Helpers.DeterministicHash.Hash32("QueueToggleable"),
@@ -24,6 +31,13 @@ namespace ONI_Together.Networking.Packets.World.Handlers
         };
 
         public int[] SupportedConfigHashes => _hashes;
+
+        private static bool IsRefCountedHandler(IToggleHandler handler, out BuildingEnabledButton beb, out ConnectionManager cm)
+        {
+            beb = handler as BuildingEnabledButton;
+            cm = handler as ConnectionManager;
+            return beb != null || cm != null;
+        }
 
         public bool TryApplyConfig(GameObject go, BuildingConfigPacket packet)
         {
@@ -62,7 +76,28 @@ namespace ONI_Together.Networking.Packets.World.Handlers
                 //DebugConsole.Log($"[ToggleableHandler] Queue Toggleable Change current={toggleable.IsToggleQueued(targetIndex)} new={targetState}");
 
                 // Check if we are already in our target state
-                if (targetState != toggleable.IsToggleQueued(targetIndex)) toggleable.Toggle(targetIndex);
+                bool currentlyQueued = toggleable.IsToggleQueued(targetIndex);
+                if (targetState != currentlyQueued)
+                {
+                    IToggleHandler handler = targets[targetIndex].Key;
+                    bool isRefCounted = IsRefCountedHandler(handler, out var beb, out var cm);
+                    int refDelta = ToggleableRefRules.ComputeQueuePrioritizableDelta(isRefCounted, currentlyQueued, targetState);
+
+                    // Mirror BuildingEnabledButton.OnMenuToggle / ConnectionManager.OnMenuToggle:
+                    // AddRef BEFORE Toggleable.Toggle so the new WorkChore<Toggleable> binds to Prioritizable,
+                    // and keep queuedToggle/toggleQueued in sync so HandleToggle's RemoveRef never drives refCount < 0.
+                    if (beb != null) BuildingQueuedToggleRef(beb) = targetState;
+                    if (cm != null) ConnectionQueuedToggleRef(cm) = targetState;
+                    if (refDelta > 0)
+                        Prioritizable.AddRef(go);
+
+                    toggleable.Toggle(targetIndex);
+
+                    if (refDelta < 0 && go.TryGetComponent<Prioritizable>(out var prio) && prio != null && prio.IsPrioritizable())
+                        Prioritizable.RemoveRef(go);
+                    if (isRefCounted)
+                        Game.Instance?.userMenu?.Refresh(go);
+                }
                 return true;
             }
             else if (packet.ConfigHash == Shared.Helpers.DeterministicHash.Hash32("ToggleableChange"))
@@ -73,8 +108,19 @@ namespace ONI_Together.Networking.Packets.World.Handlers
                 // Check if we are already in our target state
                 if (targetState != handler.IsHandlerOn())
                 {
+                    bool isRefCounted = IsRefCountedHandler(handler, out var beb, out var cm);
+                    bool hadLocalRef = targets[targetIndex].Value != null
+                        || (beb != null && BuildingQueuedToggleRef(beb))
+                        || (cm != null && ConnectionQueuedToggleRef(cm));
+
                     targets[targetIndex].Value?.Cancel("Host completed toggle");
                     targets[targetIndex] = new KeyValuePair<IToggleHandler, Chore>(handler, null);
+
+                    // If this peer never held a local toggle ref, compensate before HandleToggle() so its
+                    // unconditional Prioritizable.RemoveRef() neither drops refCount < 0 nor steals another chore's ref.
+                    if (ToggleableRefRules.NeedsPreHandleAddRef(isRefCounted, hadLocalRef))
+                        Prioritizable.AddRef(go);
+
                     handler.HandleToggle();
                     toggleable.GetComponent<KSelectable>()?.RemoveStatusItem(Db.Get().BuildingStatusItems.PendingSwitchToggle);
                 }

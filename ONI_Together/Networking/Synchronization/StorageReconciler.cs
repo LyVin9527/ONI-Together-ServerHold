@@ -81,13 +81,14 @@ namespace ONI_Together.Networking.Synchronization
 		private static readonly FlippingHolders Flipping = new FlippingHolders();
 		private static readonly DiagnosticLogRateLimiter<int> FlipBackoffLogLimiter = new DiagnosticLogRateLimiter<int>(256);
 
-		/// <summary>Pumps, vents, toilets and converters refill and drain their buffers every tick on both sides.</summary>
+		/// <summary>Pumps, vents, toilets, turbines, geysers and converters refill and drain their buffers every tick on both sides.</summary>
 		private static bool IsFlowBuffer(GameObject go)
 		{
 			return go.GetComponent<Pump>() != null || go.GetComponent<Vent>() != null
 				|| go.GetComponent<FlushToilet>() != null || go.GetComponent<Toilet>() != null
 				|| go.GetComponent<ElementConverter>() != null || go.GetComponent<ConduitConsumer>() != null
-				|| go.GetComponent<ColdBreather>() != null;
+				|| go.GetComponent<ColdBreather>() != null
+				|| go.GetComponent<SteamTurbine>() != null || go.GetComponent<Geyser>() != null;
 		}
 
 		private static void ObserveFlowBufferFlip(Storage storage, int spawned, int removed)
@@ -264,9 +265,11 @@ namespace ONI_Together.Networking.Synchronization
 			{
 				if (storage == null || !Counts(storage, out int holder, out int index)) continue;
 				// Flow buffers refill and drain every tick; their chunk objects churn on clients anyway (open issue: the
-				// client's own pumps, vents and toilets), so they keep the walk's pace instead of marking every 20 s.
+				// client's own pumps, vents, turbines, geysers and toilets), so they keep the walk's pace instead of marking every 20 s.
 				var go = storage.gameObject;
-				if (go.GetComponent<Pump>() != null || go.GetComponent<Vent>() != null || go.GetComponent<FlushToilet>() != null || go.GetComponent<Toilet>() != null) continue;
+				if (go.GetComponent<Pump>() != null || go.GetComponent<Vent>() != null
+					|| go.GetComponent<FlushToilet>() != null || go.GetComponent<Toilet>() != null
+					|| go.GetComponent<SteamTurbine>() != null || go.GetComponent<Geyser>() != null) continue;
 				ulong signature = 0;
 				foreach (var item in storage.items)
 				{

@@ -959,6 +959,36 @@ namespace ONI_Together.Patches.World
 			}
 		}
 
+		// Vanilla DehydratedFoodPackage.StorageChangeHandler DevAsserts on any post-OnSpawn Store and
+		// treats every storage change as rehydration. During replicated host storage updates, tag the
+		// received inner edible as Dehydrated and suppress the false-positive DevAsserts.
+		[HarmonyPatch(typeof(DehydratedFoodPackage), "StorageChangeHandler")]
+		internal static class DehydratedFoodPackage_StorageChangeHandler_ClientPatch
+		{
+			private static bool Prefix(DehydratedFoodPackage __instance, object obj)
+			{
+				if (!IsClientInSession())
+					return true;
+				if (ONI_Together.Networking.Synchronization.StorageReconciler.Applying <= 0
+					&& !ONI_Together.Networking.Packets.World.StorageItemPacket.IsApplying)
+					return true;
+				if (__instance == null || __instance.storage == null || __instance.storage.items == null)
+					return false;
+				if (obj is not GameObject item)
+					return false;
+
+				var action = Shared.Sync.DehydratedStorageGuardRules.DecideClientStorageChange(
+					__instance.storage.items.Contains(item),
+					__instance.storage.items.Count);
+				if (action == Shared.Sync.DehydratedStorageChangeAction.DehydrateAndSkip)
+				{
+					__instance.DehydrateItem(item);
+					return false;
+				}
+				return action == Shared.Sync.DehydratedStorageChangeAction.AllowRehydrate;
+			}
+		}
+
 		[HarmonyPatch(typeof(CryoTank), nameof(CryoTank.DropContents))]
 		internal static class CryoTank_DropContents_ClientPatch
 		{

@@ -116,17 +116,29 @@ namespace ONI_Together.Networking.Packets.World
 				return;
 			}
 
-			// Assignment group (e.g., "public")
+			// Assignment group (e.g., "public", or "@netid:<controllerNetId>" for rocket habitat crew groups)
 			if (!string.IsNullOrEmpty(GroupId))
 			{
-				if (Game.Instance.assignmentManager.assignment_groups.TryGetValue(GroupId, out var group))
+				string resolvedGroupId = GroupId;
+				if (Shared.Sync.RocketAssignmentGroupRules.TryParseNetIdGroup(GroupId, out int controllerNetId))
+				{
+					if (NetworkIdentityRegistry.TryGetGameObject(controllerNetId, out var ctrlGo)
+						&& ctrlGo != null
+						&& ctrlGo.TryGetComponent<AssignmentGroupController>(out var ctrl)
+						&& ctrl != null
+						&& !string.IsNullOrEmpty(ctrl.AssignmentGroupID))
+					{
+						resolvedGroupId = ctrl.AssignmentGroupID;
+					}
+				}
+				if (Game.Instance.assignmentManager.assignment_groups.TryGetValue(resolvedGroupId, out var group))
 				{
 					assignable.Assign(group);
-					DebugConsole.Log($"[AssignmentPacket] Assigned {assignable.name} to group '{GroupId}'");
+					DebugConsole.Log($"[AssignmentPacket] Assigned {assignable.name} to group '{resolvedGroupId}'");
 				}
 				else
 				{
-					DebugConsole.LogWarning($"[AssignmentPacket] Assignment group '{GroupId}' not found.");
+					DebugConsole.LogWarning($"[AssignmentPacket] Assignment group '{resolvedGroupId}' not found.");
 				}
 				return;
 			}

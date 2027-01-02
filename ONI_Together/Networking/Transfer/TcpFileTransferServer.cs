@@ -314,7 +314,9 @@ namespace ONI_Together.Networking.Transfer
 				{
 					client.SendBufferSize = 65536;
 					NetworkStream stream = client.GetStream();
-					stream.ReadTimeout = 10000;
+					// Tight handshake timeout so unauthenticated Internet port scanners fail fast (3s),
+					// while real LAN/WAN clients send the 8-byte connId + token immediately after connect.
+					stream.ReadTimeout = 3000;
 					stream.WriteTimeout = 30000;
 					PruneExpiredTransfers();
 
@@ -452,11 +454,11 @@ namespace ONI_Together.Networking.Transfer
 				var sockEx = ex as SocketException ?? ex.InnerException as SocketException;
 				string sockErr = sockEx != null ? sockEx.SocketErrorCode.ToString() : "None";
 				int suppressed = 0;
-				if (authenticated || _handlerErrLimiter.ShouldEmit((HandlerErrException, remoteIp), MonotonicClock.Seconds, 5.0, out suppressed))
+				if (authenticated)
 				{
 					DebugConsole.LogError(string.Format(
 						CultureInfo.InvariantCulture,
-						"[TcpFileTransfer] Transfer error: conn={0} ip={1} file='{2}' sent={3}/{4} duration={5:F2}s throughput={6:F1}KB/s socketErr={7} err={8}: {9}{10}",
+						"[TcpFileTransfer] Transfer error: conn={0} ip={1} file='{2}' sent={3}/{4} duration={5:F2}s throughput={6:F1}KB/s socketErr={7} err={8}: {9}",
 						clientId,
 						remoteEp,
 						DedicatedHealthFormatter.SanitizeInline(fileName, 120, ""),
@@ -466,8 +468,22 @@ namespace ONI_Together.Networking.Transfer
 						kbps,
 						sockErr,
 						ex.GetType().Name,
+						DedicatedHealthFormatter.SanitizeInline(ex.Message, 160)), false);
+				}
+				else if (_handlerErrLimiter.ShouldEmit((HandlerErrException, remoteIp), MonotonicClock.Seconds, 5.0, out suppressed))
+				{
+					// Unauthenticated probes (e.g. Internet port scanners dropping or timing out during handshake)
+					// carry zero data and must not pollute [ERROR] monitors.
+					DebugConsole.Log(string.Format(
+						CultureInfo.InvariantCulture,
+						"[TcpFileTransfer] Unauthenticated probe closed: conn={0} ip={1} duration={2:F2}s socketErr={3} err={4}: {5}{6}",
+						clientId,
+						remoteEp,
+						elapsedSec,
+						sockErr,
+						ex.GetType().Name,
 						DedicatedHealthFormatter.SanitizeInline(ex.Message, 160),
-						DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(suppressed)), false);
+						DiagnosticLogRateLimiter<int>.FormatSuppressedSuffix(suppressed)));
 				}
 			}
 		}

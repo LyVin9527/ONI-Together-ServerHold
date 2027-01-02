@@ -65,6 +65,25 @@ namespace ONI_Together.Patches.World
 	}
 
 	/// <summary>
+	/// Prevents vanilla <c>Prioritizable.RemoveRef()</c> from decrementing <c>refCount</c> below 0:
+	/// a negative refCount breaks subsequent <c>StandardChoreBase.SetPrioritizable</c> bindings (e.g., locking
+	/// a later Deconstruct chore at priority 5 and causing PrioritizeTool command rejections).
+	/// </summary>
+	[HarmonyPatch(typeof(Prioritizable), nameof(Prioritizable.RemoveRef), new System.Type[0])]
+	public static class Prioritizable_RemoveRef_FloorPatch
+	{
+		private static readonly AccessTools.FieldRef<Prioritizable, int> RefCountRef =
+			AccessTools.FieldRefAccess<Prioritizable, int>("refCount");
+
+		public static bool Prefix(Prioritizable __instance)
+		{
+			if (__instance == null)
+				return true;
+			return ToggleableRefRules.ShouldAllowRemoveRef(RefCountRef(__instance));
+		}
+	}
+
+	/// <summary>
 	/// True while a Constructable hands its own priority down to the dig markers in its footprint
 	/// (Constructable.PlaceDiggables on spawn, on every solid/dig change and when its materials arrive;
 	/// Constructable.OnPriorityChanged when its priority changes). Both run on host and clients alike.

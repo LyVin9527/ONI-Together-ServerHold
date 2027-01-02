@@ -14,9 +14,26 @@ namespace ONI_Together.Networking.Components
 
 		internal static bool IsAnimatedBuilding(GameObject go)
 		{
-			if (go == null
-				|| go.GetComponent<BuildingComplete>() == null
-				|| go.GetComponent<KBatchedAnimController>() == null)
+			if (go == null)
+				return false;
+			var complete = go.GetComponent<BuildingComplete>();
+			if (complete == null || go.GetComponent<KBatchedAnimController>() == null)
+				return false;
+
+			bool isStorageTile = go.TryGetComponent<KPrefabID>(out var kpid) && kpid != null && kpid.PrefabTag == StorageTileConfig.ID;
+
+			// Purely static 1-frame structures (ladders, fire poles, passive backwalls, plain tiles) inherit
+			// Operational from ONI's base building template but have no state-driven animation; skipping them
+			// eliminates hundreds of unchanged AnimSync packets/sec (e.g. Ladder.AnimSync 353/s) on camera pan.
+			if (Shared.Sync.StaticBuildingAnimRules.IsStaticNonAnimatedStructure(
+				isLadder: go.GetComponent<Ladder>() != null,
+				hasSleepable: go.GetComponent<Sleepable>() != null,
+				isBackwallLayer: complete.Def != null && complete.Def.ObjectLayer == ObjectLayer.Backwall,
+				hasLogicPorts: go.GetComponent<LogicPorts>() != null,
+				isTilePiece: complete.Def != null && complete.Def.IsTilePiece,
+				hasDoor: go.GetComponent<Door>() != null,
+				hasPlantablePlot: go.GetComponent<PlantablePlot>() != null,
+				isStorageTile: isStorageTile))
 			{
 				return false;
 			}
@@ -42,7 +59,7 @@ namespace ONI_Together.Networking.Components
 			}
 
 			// StorageTile is a GameStateMachine (not a Component), so identify via KPrefabID tag.
-			return go.TryGetComponent<KPrefabID>(out var kpid) && kpid != null && kpid.PrefabTag == StorageTileConfig.ID;
+			return isStorageTile;
 		}
 
 		internal static bool IsAnimatedPlant(GameObject go)

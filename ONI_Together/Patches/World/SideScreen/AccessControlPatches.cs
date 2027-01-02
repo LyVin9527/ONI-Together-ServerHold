@@ -42,10 +42,19 @@ namespace ONI_Together.Patches.World.SideScreen
 	[HarmonyPatch(typeof(AccessControl), nameof(AccessControl.SetPermission), typeof(MinionAssignablesProxy), typeof(AccessControl.Permission))]
 	public static class AccessControl_SetPermission_Patch
 	{
-		public static void Postfix(AccessControl __instance, MinionAssignablesProxy key, AccessControl.Permission permission)
+		public static void Prefix(AccessControl __instance, MinionAssignablesProxy key, AccessControl.Permission permission, out bool __state)
+		{
+			__state = __instance != null && key != null
+				&& !BuildingConfigPacket.IsApplyingPacket
+				&& MultiplayerSession.InActiveSession
+				&& (__instance.IsDefaultPermission(key) || __instance.GetSetPermission(key) != permission);
+		}
+
+		public static void Postfix(AccessControl __instance, MinionAssignablesProxy key, AccessControl.Permission permission, bool __state)
 		{
 			using var _ = Profiler.Scope();
 
+			if (!__state) return;
 			if (BuildingConfigPacket.IsApplyingPacket) return;
 			if (!MultiplayerSession.InActiveSession) return;
 
@@ -77,18 +86,25 @@ namespace ONI_Together.Patches.World.SideScreen
 
 			if (MultiplayerSession.IsHost) PacketSender.SendToAllClients(packet);
 			else PacketSender.SendToHost(packet);
-
-			DebugConsole.Log($"[AccessControl_SetPermission_Patch] Synced: door={__instance.name}, minionNetId={minionNetId}");
 		}
 	}
 
 	[HarmonyPatch(typeof(AccessControl), nameof(AccessControl.ClearPermission), typeof(MinionAssignablesProxy))]
 	public static class AccessControl_ClearPermission_Patch
 	{
-		public static void Postfix(AccessControl __instance, MinionAssignablesProxy key)
+		public static void Prefix(AccessControl __instance, MinionAssignablesProxy key, out bool __state)
+		{
+			__state = __instance != null && key != null
+				&& !BuildingConfigPacket.IsApplyingPacket
+				&& MultiplayerSession.InActiveSession
+				&& !__instance.IsDefaultPermission(key);
+		}
+
+		public static void Postfix(AccessControl __instance, MinionAssignablesProxy key, bool __state)
 		{
 			using var _ = Profiler.Scope();
 
+			if (!__state) return;
 			if (BuildingConfigPacket.IsApplyingPacket) return;
 			if (!MultiplayerSession.InActiveSession) return;
 
@@ -120,8 +136,6 @@ namespace ONI_Together.Patches.World.SideScreen
 
 			if (MultiplayerSession.IsHost) PacketSender.SendToAllClients(packet);
 			else PacketSender.SendToHost(packet);
-
-			DebugConsole.Log($"[AccessControl_ClearPermission_Patch] Cleared for minionNetId={minionNetId} on {__instance.name}");
 		}
 	}
 

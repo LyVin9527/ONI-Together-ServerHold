@@ -96,6 +96,7 @@
     <Compile Include="../../Shared/Sync/ConduitFreezeRules.cs" Link="Production/ConduitFreezeRules.cs" />
     <Compile Include="../../Shared/Sync/SimLiquidTargetRules.cs" Link="Production/SimLiquidTargetRules.cs" />
     <Compile Include="../../Shared/Sync/OccupierPropertyQueue.cs" Link="Production/OccupierPropertyQueue.cs" />
+    <Compile Include="../../Shared/Sync/ProdAuditRules.cs" Link="Production/ProdAuditRules.cs" />
     <Compile Include="../../Shared/OxySync/InterestGroupIds.cs" Link="Production/InterestGroupIds.cs" />
     <Compile Include="../../Shared/OxySync/BehaviourLookupIndex.cs" Link="Production/BehaviourLookupIndex.cs" />
     <Compile Include="../../Shared/SharedUniverse/*.cs" LinkBase="Production/SharedUniverse" />

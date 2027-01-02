@@ -50,7 +50,19 @@ namespace ONI_Together.Patches.World.SideScreen
             }
             else if (new_assignee is AssignmentGroup group)
 			{
-				groupId = group.id;
+				// HabitatModuleMedium/Small self-assign their Ownable to their own AssignmentGroupController on OnSpawn
+				// using a process-local KPrefabID.InstanceID; both host and client do this deterministically.
+				if (__instance.TryGetComponent<AssignmentGroupController>(out var ownCtrl)
+					&& ownCtrl != null
+					&& Shared.Sync.RocketAssignmentGroupRules.IsOwnHabitatSelfAssign(group.id, ownCtrl.AssignmentGroupID))
+				{
+					return;
+				}
+
+				int ctrlNetId = Shared.Sync.RocketAssignmentGroupRules.IsInstanceAssignmentGroup(group.id)
+					? FindAssignmentGroupControllerNetId(group.id)
+					: 0;
+				groupId = Shared.Sync.RocketAssignmentGroupRules.EncodeGroupId(group.id, ctrlNetId);
             }
             else if (new_assignee is MinionAssignablesProxy proxy)
 			{
@@ -85,6 +97,35 @@ namespace ONI_Together.Patches.World.SideScreen
 
             if (MultiplayerSession.IsHost) PacketSender.SendToAllClients(packet);
 			else PacketSender.SendToHost(packet);
+		}
+
+		private static int FindAssignmentGroupControllerNetId(string groupId)
+		{
+			if (string.IsNullOrEmpty(groupId) || global::Components.Clustercrafts == null)
+				return 0;
+			var crafts = global::Components.Clustercrafts.Items;
+			for (int i = 0; i < crafts.Count; i++)
+			{
+				var iface = crafts[i]?.ModuleInterface;
+				if (iface?.ClusterModules == null)
+					continue;
+				var mods = iface.ClusterModules;
+				for (int j = 0; j < mods.Count; j++)
+				{
+					var mod = mods[j]?.Get();
+					if (mod == null)
+						continue;
+					if (mod.TryGetComponent<AssignmentGroupController>(out var ctrl)
+						&& ctrl != null
+						&& string.Equals(ctrl.AssignmentGroupID, groupId, System.StringComparison.Ordinal))
+					{
+						var nid = mod.GetComponent<NetworkIdentity>();
+						if (nid != null && nid.NetId != 0)
+							return nid.NetId;
+					}
+				}
+			}
+			return 0;
 		}
 	}
 
